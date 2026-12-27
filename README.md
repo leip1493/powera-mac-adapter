@@ -57,7 +57,11 @@ Opciones disponibles para `--monitor`:
 | `--init-gip` | Envía el paquete GIP de encendido (`05 20 00 01 00`) por el pipe Interrupt OUT antes de escuchar. |
 | `--duration <seg>` | Duración del monitoreo en segundos (por defecto `10`; `0` para ejecutar hasta `Ctrl+C`). |
 | `--seize` | Solicita apertura con `USBDeviceOpenSeize` / `USBInterfaceOpenSeize` directamente. |
-| `--show-all` | Muestra también paquetes consecutivos idénticos del mismo tipo de reporte. |
+| `--show-all` | Muestra también paquetes consecutivos sin cambio de estado (ignorando `buf[2]`). |
+| `--report <ruta>` | Guarda el informe Markdown de la corrida en la ruta indicada. |
+| `--no-report` | Desactiva la generación automática del informe Markdown. |
+
+Por defecto, cada ejecución de `--monitor` decodifica paquetes GIP en vivo (`0x20` Input y `0x07` Guide) y genera automáticamente un informe Markdown en `reports/run-YYYYMMDD-HHMMSS.md` y una copia actualizada en `reports/latest.md` (incluso si finaliza con `Ctrl+C` o con error de apertura/inicialización).
 
 Si no se especifican `--vid` ni `--pid`, la herramienta busca automáticamente un dispositivo cuyo nombre contenga `Xbox` o `PowerA`, o cuyo `idVendor` corresponda a `0x20d6`, `0x24c6`, `0x0e6f` o `0x045e`.
 
@@ -66,3 +70,50 @@ Si no se especifican `--vid` ni `--pid`, la herramienta busca automáticamente u
 - Si otro driver o servicio del sistema ya reclamó el dispositivo o la interfaz, `USBDeviceOpen` o `USBInterfaceOpen` devolverán `kIOReturnExclusiveAccess` (`0xe00002c5`). En ese caso la herramienta intenta automáticamente `USBDeviceOpenSeize` / `USBInterfaceOpenSeize` (o puede forzarse desde el inicio con `--seize`).
 - Si el proceso se ejecuta dentro de un entorno restringido (sandbox), IOKit puede limitar la enumeración o el acceso a interfaces USB; ejecútalo directamente desde una terminal local de macOS.
 - Pulsa `Ctrl+C` en cualquier momento para detener la lectura y cerrar los pipes, la interfaz y el dispositivo limpiamente.
+
+## Fase 3: Adaptador Web (Microsoft Edge / Chrome)
+
+Esta fase conecta el puente local WebSocket (`powera_bridge`) con una extensión de navegador Manifest V3 (`extension/`) que expone el control PowerA como un mando Xbox estándar mediante la **W3C Gamepad API** (incluyendo vibración `dual-rumble`), más una página visual de pruebas (`web/tester.html`).
+
+### 1. Compilar y ejecutar el puente en primer plano
+
+Desde la raíz del repositorio, compila los binarios y levanta `powera_bridge` en primer plano en una terminal visible:
+
+```bash
+make
+./build/powera_bridge
+```
+
+Por defecto, el puente escucha en `ws://127.0.0.1:19876`. Pulsa `Ctrl+C` en esa terminal cuando quieras detenerlo.
+
+### 2. Cargar la extensión desempaquetada en Edge o Chrome
+
+- **Microsoft Edge**:
+  1. Abre `edge://extensions`.
+  2. Activa el interruptor **Modo de desarrollador** (panel lateral izquierdo).
+  3. Haz clic en **Cargar desempaquetada** (*Load unpacked*).
+  4. Selecciona la carpeta `extension/` dentro de este repositorio.
+- **Google Chrome**:
+  1. Abre `chrome://extensions`.
+  2. Activa **Modo de desarrollador** (esquina superior derecha).
+  3. Haz clic en **Cargar descomprimida** (*Load unpacked*).
+  4. Selecciona la carpeta `extension/` dentro de este repositorio.
+
+El icono de **PowerA MacAdapter** en la barra del navegador indica el estado actual:
+
+| Insignia | Color | Significado |
+| --- | --- | --- |
+| `ON` | Verde | Bridge local y control PowerA conectados y activos. |
+| `WAIT` | Ámbar | Bridge local conectado, esperando a que se conecte el control PowerA. |
+| `OFF` | Gris | Bridge desconectado o extensión desactivada desde el popup. |
+
+Desde el popup de la extensión puedes activar/desactivar la inyección, cambiar el puerto WebSocket (por defecto `19876`), ver sticks/gatillos/botones en vivo y enviar un pulso corto de prueba de vibración.
+
+### 3. Probar el control
+
+- **Probador local incluido**: abre `web/tester.html` directamente en Edge o Chrome.
+  - En modo **Gamepad API (`navigator.getGamepads()`)** validas de extremo a extremo la extensión, los 2 sticks, LT/RT, los 18 botones W3C, la frecuencia en Hz y la vibración `dual-rumble`.
+  - En modo **WebSocket directo (`ws://127.0.0.1:19876`)** puedes diagnosticar el puente `powera_bridge` sin depender de la extensión.
+- **Probador externo**: visita `https://hardwaretester.com/gamepad` y mueve los sticks o pulsa botones.
+- **Xbox Cloud Gaming**: abre `https://www.xbox.com/play` en Edge o Chrome con el puente activo y la extensión en estado `ON`.
+

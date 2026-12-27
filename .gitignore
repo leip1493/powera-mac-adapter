@@ -1,0 +1,8 @@
+build/
+reports/
+.DS_Store
+*.o
+*.dSYM/
+.vscode/
+__pycache__/
+.venv/

@@ -1,0 +1,1343 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PowerA MacAdapter — Probador visual de control</title>
+  <style>
+    @layer tokens, base, components, utilities;
+
+    @layer tokens {
+      :root {
+        color-scheme: dark;
+
+        --bg-canvas: #070c18;
+        --bg-surface: #0f172a;
+        --bg-card: #15213a;
+        --bg-inset: #0b1324;
+
+        --border-subtle: #243554;
+        --border-strong: #3b5685;
+
+        --text-primary: #f1f5f9;
+        --text-secondary: #9fb3cf;
+        --text-muted: #7e93b0;
+
+        --accent: #38bdf8;
+        --accent-strong: #0ea5e9;
+        --accent-ink: #04121d;
+
+        --btn-a: #22c55e;
+        --btn-b: #ef4444;
+        --btn-x: #3b82f6;
+        --btn-y: #eab308;
+
+        --ok-bg: #0f2f22;
+        --ok-fg: #4ade80;
+        --ok-border: #1d6f49;
+
+        --warn-bg: #32240d;
+        --warn-fg: #fbbf24;
+        --warn-border: #876015;
+
+        --off-bg: #1e293b;
+        --off-fg: #cbd5e1;
+        --off-border: #475569;
+
+        --focus-ring: #7dd3fc;
+
+        --radius-sm: 8px;
+        --radius-md: 14px;
+        --radius-pill: 999px;
+
+        --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+        accent-color: var(--accent);
+        scrollbar-color: var(--border-strong) var(--bg-canvas);
+      }
+    }
+
+    @layer base {
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-block-size: 100%;
+        background-color: var(--bg-canvas);
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      fieldset,
+      pre {
+        margin: 0;
+      }
+
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+        box-sizing: border-box;
+      }
+
+      code,
+      pre {
+        font-family: var(--font-mono);
+      }
+
+      :where(a, button, input, summary):focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
+      }
+    }
+
+    @layer components {
+      .skip-link {
+        position: fixed;
+        inset-block-start: 8px;
+        inset-inline-start: 8px;
+        z-index: 100;
+        padding: 8px 12px;
+        border-radius: var(--radius-sm);
+        background-color: var(--accent);
+        color: var(--accent-ink);
+        font-weight: 700;
+        text-decoration: none;
+      }
+
+      .page-shell {
+        max-inline-size: 1120px;
+        margin-inline: auto;
+        padding: 20px 18px 36px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .page-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding-block-end: 14px;
+        border-block-end: 1px solid var(--border-subtle);
+      }
+
+      .header-title h1 {
+        font-size: 22px;
+        font-weight: 750;
+        letter-spacing: -0.02em;
+      }
+
+      .header-title p {
+        color: var(--text-secondary);
+        font-size: 13px;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--off-border);
+        background-color: var(--off-bg);
+        color: var(--off-fg);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .status-pill.is-ok {
+        border-color: var(--ok-border);
+        background-color: var(--ok-bg);
+        color: var(--ok-fg);
+      }
+
+      .status-pill.is-warn {
+        border-color: var(--warn-border);
+        background-color: var(--warn-bg);
+        color: var(--warn-fg);
+      }
+
+      .status-dot {
+        inline-size: 8px;
+        block-size: 8px;
+        border-radius: 50%;
+        background-color: currentColor;
+      }
+
+      .card {
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-md);
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .section-heading {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-secondary);
+      }
+
+      .toolbar-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 14px;
+        align-items: start;
+      }
+
+      .mode-fieldset {
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        padding: 10px 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .mode-fieldset legend {
+        padding-inline: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .mode-option {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-block-size: 36px;
+        padding: 4px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-inset);
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .mode-option:has(:checked) {
+        border-color: var(--accent);
+        background-color: var(--bg-card);
+      }
+
+      .ws-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        gap: 8px;
+      }
+
+      .ws-controls[hidden] {
+        display: none;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        flex: 1;
+        min-inline-size: 190px;
+      }
+
+      .field label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .field input[type="text"],
+      .field input[type="url"] {
+        min-block-size: 36px;
+        padding-inline: 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background-color: var(--bg-inset);
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+      }
+
+      .telemetry-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 10px;
+      }
+
+      .stat-box {
+        background-color: var(--bg-inset);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .stat-label {
+        font-size: 11px;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      .stat-value {
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .controller-board {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .shoulders-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .shoulder-group {
+        background-color: var(--bg-inset);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .trigger-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .meter-track {
+        inline-size: 100%;
+        block-size: 14px;
+        border-radius: var(--radius-pill);
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-strong);
+        overflow: hidden;
+      }
+
+      .meter-fill {
+        inline-size: 0%;
+        block-size: 100%;
+        background-color: var(--accent);
+      }
+
+      .pad-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-block-size: 34px;
+        padding: 6px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background-color: var(--bg-card);
+        color: var(--text-primary);
+        font-size: 12px;
+        font-weight: 700;
+        text-align: center;
+        user-select: none;
+      }
+
+      .pad-btn.is-pressed {
+        background-color: var(--accent);
+        border-color: #ffffff;
+        color: var(--accent-ink);
+        box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent), transparent 65%);
+      }
+
+      .pad-btn[data-face="A"].is-pressed {
+        background-color: var(--btn-a);
+        color: #052210;
+      }
+
+      .pad-btn[data-face="B"].is-pressed {
+        background-color: var(--btn-b);
+        color: #ffffff;
+      }
+
+      .pad-btn[data-face="X"].is-pressed {
+        background-color: var(--btn-x);
+        color: #ffffff;
+      }
+
+      .pad-btn[data-face="Y"].is-pressed {
+        background-color: var(--btn-y);
+        color: #1f1600;
+      }
+
+      .main-controls-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+        align-items: start;
+      }
+
+      @media (max-width: 820px) {
+        .main-controls-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .panel-col {
+        background-color: var(--bg-inset);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .panel-col h3 {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-secondary);
+        align-self: stretch;
+        text-align: center;
+      }
+
+      .stick-canvas {
+        display: block;
+        inline-size: 164px;
+        block-size: 164px;
+        border-radius: 50%;
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-strong);
+      }
+
+      .stick-readout {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-secondary);
+      }
+
+      .dpad-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 52px);
+        grid-template-rows: repeat(3, 44px);
+        gap: 6px;
+        place-items: stretch;
+      }
+
+      .dpad-up { grid-column: 2; grid-row: 1; }
+      .dpad-left { grid-column: 1; grid-row: 2; }
+      .dpad-center {
+        grid-column: 2;
+        grid-row: 2;
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-surface);
+        border: 1px dashed var(--border-subtle);
+      }
+      .dpad-right { grid-column: 3; grid-row: 2; }
+      .dpad-down { grid-column: 2; grid-row: 3; }
+
+      .face-diamond {
+        display: grid;
+        grid-template-columns: repeat(3, 52px);
+        grid-template-rows: repeat(3, 48px);
+        gap: 6px;
+        place-items: center;
+      }
+
+      .face-btn {
+        inline-size: 48px;
+        block-size: 48px;
+        border-radius: 50%;
+        font-size: 15px;
+      }
+
+      .face-y { grid-column: 2; grid-row: 1; border-color: var(--btn-y); }
+      .face-x { grid-column: 1; grid-row: 2; border-color: var(--btn-x); }
+      .face-b { grid-column: 3; grid-row: 2; border-color: var(--btn-b); }
+      .face-a { grid-column: 2; grid-row: 3; border-color: var(--btn-a); }
+
+      .center-buttons {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(100px, 1fr));
+        gap: 10px;
+        inline-size: 100%;
+      }
+
+      .rumble-panel {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 12px;
+        align-items: end;
+      }
+
+      .slider-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .slider-label-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+      }
+
+      .slider-label-row output {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+        color: var(--accent);
+      }
+
+      .btn {
+        min-block-size: 38px;
+        padding: 8px 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid transparent;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background-color: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background-color: #7dd3fc;
+      }
+
+      .btn-secondary {
+        background-color: var(--bg-card);
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background-color: #213457;
+      }
+
+      .all-buttons-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+        gap: 8px;
+      }
+
+      .btn-cell {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 7px 9px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-inset);
+        font-size: 12px;
+      }
+
+      .btn-cell.is-pressed {
+        border-color: var(--accent);
+        background-color: var(--bg-card);
+      }
+
+      .btn-cell-idx {
+        color: var(--text-muted);
+        font-family: var(--font-mono);
+        font-size: 11px;
+      }
+
+      .btn-cell-val {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-secondary);
+      }
+
+      .btn-cell.is-pressed .btn-cell-val {
+        color: var(--accent);
+        font-weight: 700;
+      }
+
+      .raw-details summary {
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .raw-pre {
+        margin-block-start: 10px;
+        padding: 12px;
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-inset);
+        border: 1px solid var(--border-subtle);
+        font-size: 11.5px;
+        line-height: 1.45;
+        overflow-x: auto;
+        color: var(--text-secondary);
+      }
+
+      .live-feedback {
+        min-block-size: 20px;
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      .page-footer {
+        color: var(--text-muted);
+        font-size: 12px;
+        text-align: center;
+      }
+    }
+
+    @layer utilities {
+      .visually-hidden:where(:not(:focus-within, :active)) {
+        position: absolute !important;
+        clip-path: inset(50%) !important;
+        overflow: hidden !important;
+        width: 1px !important;
+        height: 1px !important;
+        margin: -1px !important;
+        padding: 0 !important;
+        border: 0 !important;
+        white-space: nowrap !important;
+      }
+
+      .mono {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .card,
+      .pad-btn,
+      .btn,
+      .meter-track,
+      .meter-fill,
+      .status-pill,
+      .btn-cell {
+        border: 1px solid ButtonText;
+      }
+
+      .pad-btn.is-pressed,
+      .meter-fill {
+        background-color: Highlight;
+        color: HighlightText;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Ir al contenido principal</a>
+
+  <div class="page-shell">
+    <header class="page-header">
+      <div class="header-title">
+        <h1>PowerA MacAdapter — Probador visual</h1>
+        <p>Valida ejes, gatillos, 18 botones W3C y vibración dual-rumble en modo Gamepad API o WebSocket directo.</p>
+      </div>
+      <div id="connection-pill" class="status-pill">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="connection-pill-text">Esperando control…</span>
+      </div>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <section class="card" aria-labelledby="source-heading">
+        <h2 id="source-heading" class="section-heading">Fuente y telemetría</h2>
+
+        <div class="toolbar-grid">
+          <fieldset class="mode-fieldset">
+            <legend>Modo de lectura</legend>
+            <label class="mode-option">
+              <input type="radio" name="source-mode" value="gamepad" checked>
+              <span>Gamepad API (<code>navigator.getGamepads()</code>)</span>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="source-mode" value="websocket">
+              <span>WebSocket directo (<code>powera_bridge</code>)</span>
+            </label>
+          </fieldset>
+
+          <form id="ws-form" class="ws-controls" hidden>
+            <div class="field">
+              <label for="ws-url-input">URL del WebSocket local</label>
+              <input id="ws-url-input" type="url" value="ws://127.0.0.1:19876" required>
+            </div>
+            <button id="ws-toggle-btn" type="submit" class="btn btn-secondary">Reconectar</button>
+          </form>
+        </div>
+
+        <div class="telemetry-strip">
+          <div class="stat-box">
+            <span class="stat-label">Dispositivo / ID</span>
+            <span id="stat-device" class="stat-value">Ninguno detectado</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Mapeo / Slot</span>
+            <span id="stat-mapping" class="stat-value">—</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Frecuencia de muestreo</span>
+            <span id="stat-hz" class="stat-value">0 Hz</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Actuador de vibración</span>
+            <span id="stat-rumble-cap" class="stat-value">No disponible</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card controller-board" aria-labelledby="visualizer-heading">
+        <h2 id="visualizer-heading" class="section-heading">Visualizador interactivo del control</h2>
+
+        <div class="shoulders-row">
+          <div class="shoulder-group">
+            <div class="trigger-header">
+              <span>Gatillo izquierdo (LT · B6)</span>
+              <span id="lt-readout" class="mono">0.00 (0%)</span>
+            </div>
+            <div class="meter-track" aria-hidden="true">
+              <div id="lt-meter" class="meter-fill"></div>
+            </div>
+            <div id="pad-b4" class="pad-btn">LB (B4)</div>
+          </div>
+
+          <div class="shoulder-group">
+            <div class="trigger-header">
+              <span>Gatillo derecho (RT · B7)</span>
+              <span id="rt-readout" class="mono">0.00 (0%)</span>
+            </div>
+            <div class="meter-track" aria-hidden="true">
+              <div id="rt-meter" class="meter-fill"></div>
+            </div>
+            <div id="pad-b5" class="pad-btn">RB (B5)</div>
+          </div>
+        </div>
+
+        <div class="main-controls-grid">
+          <div class="panel-col">
+            <h3>Stick izquierdo y D-Pad</h3>
+            <canvas id="ls-canvas" class="stick-canvas" width="164" height="164" aria-label="Posición del stick izquierdo"></canvas>
+            <div class="stick-readout">
+              <span id="ls-xy">X +0.000 · Y +0.000</span>
+            </div>
+            <div id="pad-b10" class="pad-btn" style="inline-size: 100%;">Clic LS (B10)</div>
+
+            <div class="dpad-grid" aria-label="Cruceta direccional">
+              <div id="pad-b12" class="pad-btn dpad-up">Up</div>
+              <div id="pad-b14" class="pad-btn dpad-left">Left</div>
+              <div class="dpad-center" aria-hidden="true"></div>
+              <div id="pad-b15" class="pad-btn dpad-right">Right</div>
+              <div id="pad-b13" class="pad-btn dpad-down">Down</div>
+            </div>
+          </div>
+
+          <div class="panel-col">
+            <h3>Botones centrales</h3>
+            <div class="center-buttons">
+              <div id="pad-b8" class="pad-btn">View (B8)</div>
+              <div id="pad-b9" class="pad-btn">Menu (B9)</div>
+              <div id="pad-b16" class="pad-btn">Guide (B16)</div>
+              <div id="pad-b17" class="pad-btn">Share (B17)</div>
+            </div>
+
+            <h3>Prueba de vibración (Dual Rumble)</h3>
+            <div class="rumble-panel" style="inline-size: 100%;">
+              <div class="slider-field">
+                <div class="slider-label-row">
+                  <label for="rumble-strong">Motor fuerte</label>
+                  <output id="rumble-strong-out" for="rumble-strong">0.60</output>
+                </div>
+                <input id="rumble-strong" type="range" min="0" max="1" step="0.05" value="0.60">
+              </div>
+
+              <div class="slider-field">
+                <div class="slider-label-row">
+                  <label for="rumble-weak">Motor débil</label>
+                  <output id="rumble-weak-out" for="rumble-weak">0.40</output>
+                </div>
+                <input id="rumble-weak" type="range" min="0" max="1" step="0.05" value="0.40">
+              </div>
+
+              <div class="slider-field">
+                <div class="slider-label-row">
+                  <label for="rumble-duration">Duración</label>
+                  <output id="rumble-duration-out" for="rumble-duration">250 ms</output>
+                </div>
+                <input id="rumble-duration" type="range" min="50" max="1000" step="50" value="250">
+              </div>
+            </div>
+
+            <button id="rumble-test-btn" type="button" class="btn btn-primary" style="inline-size: 100%;" disabled>
+              Probar vibración
+            </button>
+            <p id="live-feedback" class="live-feedback" role="status" aria-live="polite"></p>
+          </div>
+
+          <div class="panel-col">
+            <h3>Botones frontales y stick derecho</h3>
+            <div class="face-diamond" aria-label="Botones A, B, X, Y">
+              <div id="pad-b3" class="pad-btn face-btn face-y" data-face="Y">Y</div>
+              <div id="pad-b2" class="pad-btn face-btn face-x" data-face="X">X</div>
+              <div id="pad-b1" class="pad-btn face-btn face-b" data-face="B">B</div>
+              <div id="pad-b0" class="pad-btn face-btn face-a" data-face="A">A</div>
+            </div>
+
+            <canvas id="rs-canvas" class="stick-canvas" width="164" height="164" aria-label="Posición del stick derecho"></canvas>
+            <div class="stick-readout">
+              <span id="rs-xy">X +0.000 · Y +0.000</span>
+            </div>
+            <div id="pad-b11" class="pad-btn" style="inline-size: 100%;">Clic RS (B11)</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="matrix-heading">
+        <h2 id="matrix-heading" class="section-heading">Mapa completo de botones W3C (B0–B17)</h2>
+        <div id="all-buttons-grid" class="all-buttons-grid"></div>
+
+        <details class="raw-details">
+          <summary>Ver estado crudo en tiempo real</summary>
+          <pre id="raw-json" class="raw-pre">{}</pre>
+        </details>
+      </section>
+    </main>
+
+    <footer class="page-footer">
+      PowerA MacAdapter · Estándar W3C Gamepad API + WebSocket local <code>ws://127.0.0.1:19876</code>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const BUTTON_LABELS = [
+        "A", "B", "X", "Y",
+        "LB", "RB", "LT", "RT",
+        "View", "Menu", "LS", "RS",
+        "Up", "Down", "Left", "Right",
+        "Guide", "Share"
+      ];
+      const TRIGGER_SET = new Set([6, 7]);
+
+      const els = {
+        modeRadios: document.querySelectorAll('input[name="source-mode"]'),
+        wsForm: document.getElementById("ws-form"),
+        wsUrlInput: document.getElementById("ws-url-input"),
+        wsToggleBtn: document.getElementById("ws-toggle-btn"),
+        connectionPill: document.getElementById("connection-pill"),
+        connectionPillText: document.getElementById("connection-pill-text"),
+        statDevice: document.getElementById("stat-device"),
+        statMapping: document.getElementById("stat-mapping"),
+        statHz: document.getElementById("stat-hz"),
+        statRumbleCap: document.getElementById("stat-rumble-cap"),
+        ltReadout: document.getElementById("lt-readout"),
+        rtReadout: document.getElementById("rt-readout"),
+        ltMeter: document.getElementById("lt-meter"),
+        rtMeter: document.getElementById("rt-meter"),
+        lsCanvas: document.getElementById("ls-canvas"),
+        rsCanvas: document.getElementById("rs-canvas"),
+        lsXY: document.getElementById("ls-xy"),
+        rsXY: document.getElementById("rs-xy"),
+        rumbleStrong: document.getElementById("rumble-strong"),
+        rumbleWeak: document.getElementById("rumble-weak"),
+        rumbleDuration: document.getElementById("rumble-duration"),
+        rumbleStrongOut: document.getElementById("rumble-strong-out"),
+        rumbleWeakOut: document.getElementById("rumble-weak-out"),
+        rumbleDurationOut: document.getElementById("rumble-duration-out"),
+        rumbleTestBtn: document.getElementById("rumble-test-btn"),
+        liveFeedback: document.getElementById("live-feedback"),
+        allButtonsGrid: document.getElementById("all-buttons-grid"),
+        rawJson: document.getElementById("raw-json"),
+      };
+
+      const padElements = new Map();
+      const cellElements = [];
+      const valElements = [];
+
+      for (let i = 0; i < BUTTON_LABELS.length; i += 1) {
+        const directEl = document.getElementById(`pad-b${i}`);
+        if (directEl) padElements.set(i, directEl);
+
+        const cell = document.createElement("div");
+        cell.className = "btn-cell";
+        const left = document.createElement("span");
+        const idx = document.createElement("span");
+        idx.className = "btn-cell-idx";
+        idx.textContent = `B${i} `;
+        left.append(idx, document.createTextNode(BUTTON_LABELS[i]));
+
+        const val = document.createElement("span");
+        val.className = "btn-cell-val";
+        val.textContent = "0.00";
+
+        cell.append(left, val);
+        els.allButtonsGrid.appendChild(cell);
+        cellElements.push(cell);
+        valElements.push(val);
+      }
+
+      let mode = "gamepad";
+      let ws = null;
+      let wsReconnectTimer = null;
+      let wsConnected = false;
+      let feedbackTimer = null;
+
+      let lastGamepadTimestamp = -1;
+      const sampleTimestamps = [];
+
+      const uiState = {
+        connected: false,
+        bridgeConnected: false,
+        device: "Ninguno detectado",
+        mapping: "—",
+        axes: [0, 0, 0, 0],
+        buttons: new Array(18).fill(0),
+        pressed: new Array(18).fill(false),
+        canRumble: false,
+        raw: {},
+      };
+
+      function clamp(value, min, max) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return min;
+        return Math.min(max, Math.max(min, n));
+      }
+
+      function formatAxis(v) {
+        const n = clamp(v, -1, 1);
+        return `${n >= 0 ? "+" : ""}${n.toFixed(3)}`;
+      }
+
+      function showFeedback(text) {
+        clearTimeout(feedbackTimer);
+        els.liveFeedback.textContent = text;
+        if (text) {
+          feedbackTimer = setTimeout(() => {
+            els.liveFeedback.textContent = "";
+          }, 2600);
+        }
+      }
+
+      function recordSample(now) {
+        sampleTimestamps.push(now);
+        const cutoff = now - 1000;
+        while (sampleTimestamps.length > 0 && sampleTimestamps[0] < cutoff) {
+          sampleTimestamps.shift();
+        }
+      }
+
+      function getSampleHz(now) {
+        const cutoff = now - 1000;
+        while (sampleTimestamps.length > 0 && sampleTimestamps[0] < cutoff) {
+          sampleTimestamps.shift();
+        }
+        return sampleTimestamps.length;
+      }
+
+      function drawStick(canvas, x, y, clicked) {
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const w = canvas.width;
+        const h = canvas.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        const radius = w * 0.42;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Outer boundary ring
+        ctx.strokeStyle = clicked ? "#38bdf8" : "#3b5685";
+        ctx.lineWidth = clicked ? 3 : 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Reference deadzone circle (15%)
+        ctx.strokeStyle = "rgba(159, 179, 207, 0.25)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * 0.15, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Crosshair
+        ctx.strokeStyle = "rgba(159, 179, 207, 0.28)";
+        ctx.beginPath();
+        ctx.moveTo(cx - radius, cy);
+        ctx.lineTo(cx + radius, cy);
+        ctx.moveTo(cx, cy - radius);
+        ctx.lineTo(cx, cy + radius);
+        ctx.stroke();
+
+        const px = cx + clamp(x, -1, 1) * radius;
+        const py = cy + clamp(y, -1, 1) * radius;
+
+        // Vector from center
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.75)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+
+        // Thumb indicator
+        ctx.fillStyle = clicked ? "#4ade80" : "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(px, py, clicked ? 9 : 7.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      function renderUI(now) {
+        els.connectionPill.classList.remove("is-ok", "is-warn");
+        if (uiState.connected) {
+          els.connectionPill.classList.add("is-ok");
+          els.connectionPillText.textContent =
+            mode === "gamepad" ? "Gamepad API conectado" : "WebSocket + Control conectados";
+        } else if (mode === "websocket" && wsConnected) {
+          els.connectionPill.classList.add("is-warn");
+          els.connectionPillText.textContent = "Bridge conectado · Esperando control";
+        } else {
+          els.connectionPillText.textContent =
+            mode === "gamepad"
+              ? "Esperando control en Gamepad API…"
+              : "WebSocket desconectado";
+        }
+
+        els.statDevice.textContent = uiState.device;
+        els.statDevice.title = uiState.device;
+        els.statMapping.textContent = uiState.mapping;
+        els.statHz.textContent = `${getSampleHz(now)} Hz`;
+        els.statRumbleCap.textContent = uiState.canRumble ? "dual-rumble listo" : "No disponible";
+        els.rumbleTestBtn.disabled = !uiState.canRumble;
+
+        const [lx, ly, rx, ry] = uiState.axes;
+        drawStick(els.lsCanvas, lx, ly, uiState.pressed[10]);
+        drawStick(els.rsCanvas, rx, ry, uiState.pressed[11]);
+        els.lsXY.textContent = `X ${formatAxis(lx)} · Y ${formatAxis(ly)}`;
+        els.rsXY.textContent = `X ${formatAxis(rx)} · Y ${formatAxis(ry)}`;
+
+        const lt = clamp(uiState.buttons[6], 0, 1);
+        const rt = clamp(uiState.buttons[7], 0, 1);
+        els.ltMeter.style.inlineSize = `${(lt * 100).toFixed(1)}%`;
+        els.rtMeter.style.inlineSize = `${(rt * 100).toFixed(1)}%`;
+        els.ltReadout.textContent = `${lt.toFixed(2)} (${Math.round(lt * 100)}%)`;
+        els.rtReadout.textContent = `${rt.toFixed(2)} (${Math.round(rt * 100)}%)`;
+
+        for (let i = 0; i < BUTTON_LABELS.length; i += 1) {
+          const val = clamp(uiState.buttons[i], 0, 1);
+          const isPressed = Boolean(uiState.pressed[i]);
+          const padEl = padElements.get(i);
+          if (padEl) padEl.classList.toggle("is-pressed", isPressed);
+          cellElements[i].classList.toggle("is-pressed", isPressed);
+          valElements[i].textContent = val.toFixed(2);
+        }
+
+        els.rawJson.textContent = JSON.stringify(uiState.raw, null, 2);
+      }
+
+      function resetState(deviceText = "Ninguno detectado") {
+        uiState.connected = false;
+        uiState.device = deviceText;
+        uiState.mapping = "—";
+        uiState.axes = [0, 0, 0, 0];
+        uiState.buttons = new Array(18).fill(0);
+        uiState.pressed = new Array(18).fill(false);
+        uiState.canRumble = false;
+        uiState.raw = {};
+      }
+
+      function findActiveGamepad() {
+        if (typeof navigator.getGamepads !== "function") return null;
+        const pads = navigator.getGamepads();
+        if (!pads) return null;
+        for (const pad of pads) {
+          if (pad && pad.connected) return pad;
+        }
+        return null;
+      }
+
+      function pollGamepadApi(now) {
+        const pad = findActiveGamepad();
+        if (!pad) {
+          lastGamepadTimestamp = -1;
+          resetState("Pulsa un botón o conecta el control");
+          return;
+        }
+
+        if (pad.timestamp !== lastGamepadTimestamp) {
+          lastGamepadTimestamp = pad.timestamp;
+          recordSample(now);
+        }
+
+        uiState.connected = true;
+        uiState.device = pad.id || "Gamepad estándar";
+        uiState.mapping = `${pad.mapping || "none"} · índice ${pad.index}`;
+        uiState.axes = [
+          clamp(pad.axes[0] ?? 0, -1, 1),
+          clamp(pad.axes[1] ?? 0, -1, 1),
+          clamp(pad.axes[2] ?? 0, -1, 1),
+          clamp(pad.axes[3] ?? 0, -1, 1),
+        ];
+
+        const values = new Array(18).fill(0);
+        const pressed = new Array(18).fill(false);
+        for (let i = 0; i < 18; i += 1) {
+          const b = pad.buttons[i];
+          if (b) {
+            values[i] = clamp(b.value ?? (b.pressed ? 1 : 0), 0, 1);
+            pressed[i] = Boolean(b.pressed);
+          }
+        }
+        uiState.buttons = values;
+        uiState.pressed = pressed;
+        uiState.canRumble = Boolean(
+          pad.vibrationActuator && typeof pad.vibrationActuator.playEffect === "function"
+        );
+        uiState.raw = {
+          mode: "gamepad-api",
+          id: pad.id,
+          index: pad.index,
+          mapping: pad.mapping,
+          timestamp: Number(pad.timestamp.toFixed(2)),
+          axes: uiState.axes.map((v) => Number(v.toFixed(4))),
+          buttons: values.map((v) => Number(v.toFixed(3))),
+        };
+      }
+
+      function closeWebSocket() {
+        if (wsReconnectTimer !== null) {
+          clearTimeout(wsReconnectTimer);
+          wsReconnectTimer = null;
+        }
+        const prev = ws;
+        ws = null;
+        wsConnected = false;
+        if (prev) {
+          try {
+            prev.close();
+          } catch {
+            // Ignore close errors
+          }
+        }
+      }
+
+      function connectWebSocket() {
+        closeWebSocket();
+        if (mode !== "websocket") return;
+
+        const url = els.wsUrlInput.value.trim() || "ws://127.0.0.1:19876";
+        let socket;
+        try {
+          socket = new WebSocket(url);
+        } catch {
+          showFeedback("URL de WebSocket inválida.");
+          return;
+        }
+
+        ws = socket;
+
+        socket.addEventListener("open", () => {
+          if (socket !== ws) return;
+          wsConnected = true;
+          showFeedback(`Conectado a ${url}`);
+        });
+
+        socket.addEventListener("message", (event) => {
+          if (socket !== ws || typeof event.data !== "string") return;
+          let msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          if (!msg || msg.t !== "state") return;
+
+          recordSample(performance.now());
+          const isConnected = Boolean(msg.connected);
+          uiState.connected = isConnected;
+          uiState.device = isConnected
+            ? `${msg.device || "PowerA Controller"} (${msg.vid || "?"}:${msg.pid || "?"})`
+            : "Bridge activo · Control desconectado";
+          uiState.mapping = isConnected ? "W3C estándar (WebSocket)" : "—";
+          uiState.axes = isConnected && Array.isArray(msg.axes)
+            ? [0, 1, 2, 3].map((i) => clamp(msg.axes[i] ?? 0, -1, 1))
+            : [0, 0, 0, 0];
+
+          const values = new Array(18).fill(0);
+          const pressed = new Array(18).fill(false);
+          if (isConnected && Array.isArray(msg.buttons)) {
+            for (let i = 0; i < 18; i += 1) {
+              const v = clamp(msg.buttons[i] ?? 0, 0, 1);
+              values[i] = v;
+              pressed[i] = TRIGGER_SET.has(i) ? v > 0.05 : v > 0.5;
+            }
+          }
+          uiState.buttons = values;
+          uiState.pressed = pressed;
+          uiState.canRumble = Boolean(wsConnected && isConnected);
+          uiState.raw = msg;
+        });
+
+        socket.addEventListener("close", () => {
+          if (socket !== ws) return;
+          ws = null;
+          wsConnected = false;
+          resetState("WebSocket desconectado");
+          if (mode === "websocket") {
+            wsReconnectTimer = setTimeout(() => {
+              wsReconnectTimer = null;
+              connectWebSocket();
+            }, 1500);
+          }
+        });
+
+        socket.addEventListener("error", () => {
+          if (socket !== ws) return;
+          try {
+            socket.close();
+          } catch {
+            // Ignore
+          }
+        });
+      }
+
+      function switchMode(nextMode) {
+        mode = nextMode;
+        sampleTimestamps.length = 0;
+        lastGamepadTimestamp = -1;
+        resetState();
+
+        if (mode === "websocket") {
+          els.wsForm.hidden = false;
+          connectWebSocket();
+        } else {
+          els.wsForm.hidden = true;
+          closeWebSocket();
+          showFeedback("Modo Gamepad API activo.");
+        }
+      }
+
+      for (const radio of els.modeRadios) {
+        radio.addEventListener("change", () => {
+          if (radio.checked) {
+            switchMode(radio.value);
+          }
+        });
+      }
+
+      els.wsForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        connectWebSocket();
+      });
+
+      function syncRumbleOutputs() {
+        els.rumbleStrongOut.textContent = Number(els.rumbleStrong.value).toFixed(2);
+        els.rumbleWeakOut.textContent = Number(els.rumbleWeak.value).toFixed(2);
+        els.rumbleDurationOut.textContent = `${els.rumbleDuration.value} ms`;
+      }
+
+      els.rumbleStrong.addEventListener("input", syncRumbleOutputs);
+      els.rumbleWeak.addEventListener("input", syncRumbleOutputs);
+      els.rumbleDuration.addEventListener("input", syncRumbleOutputs);
+      syncRumbleOutputs();
+
+      els.rumbleTestBtn.addEventListener("click", async () => {
+        const strong = clamp(els.rumbleStrong.value, 0, 1);
+        const weak = clamp(els.rumbleWeak.value, 0, 1);
+        const duration = Math.round(clamp(els.rumbleDuration.value, 50, 1000));
+
+        if (mode === "websocket") {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ t: "rumble", strong, weak, duration }));
+            showFeedback(`Vibración enviada por WebSocket (${duration} ms).`);
+          } else {
+            showFeedback("WebSocket desconectado.");
+          }
+          return;
+        }
+
+        const pad = findActiveGamepad();
+        if (pad && pad.vibrationActuator && typeof pad.vibrationActuator.playEffect === "function") {
+          try {
+            await pad.vibrationActuator.playEffect("dual-rumble", {
+              startDelay: 0,
+              duration,
+              strongMagnitude: strong,
+              weakMagnitude: weak,
+            });
+            showFeedback(`Vibración dual-rumble enviada (${duration} ms).`);
+          } catch {
+            showFeedback("El navegador rechazó el comando de vibración.");
+          }
+        } else {
+          showFeedback("No hay actuador dual-rumble disponible.");
+        }
+      });
+
+      window.addEventListener("gamepadconnected", (event) => {
+        if (mode === "gamepad" && event.gamepad) {
+          showFeedback(`Control conectado: ${event.gamepad.id}`);
+        }
+      });
+
+      window.addEventListener("gamepaddisconnected", () => {
+        if (mode === "gamepad") {
+          showFeedback("Control desconectado.");
+        }
+      });
+
+      function frame(now) {
+        if (mode === "gamepad") {
+          pollGamepadApi(now);
+        }
+        renderUI(now);
+        requestAnimationFrame(frame);
+      }
+
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
