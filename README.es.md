@@ -18,7 +18,7 @@ Adaptador *plug & play* para controles con cable **PowerA para Xbox Series X|S**
 
 | Objetivo | Configuración | ¿Requiere terminal? |
 | --- | --- | --- |
-| **Solo juegos en navegador** (Xbox Cloud Gaming, testers web) | **Opción A — Extensión WebUSB** (Edge/Chrome) | No (sin compilar ni servidor) |
+| **Solo juegos en navegador** (Amazon Luna, Xbox Cloud Gaming, testers web) | **Opción A — Extensión WebUSB** (Edge/Chrome) | No (sin compilar ni servidor) |
 | **Navegador + apps nativas de macOS** (Edge/Chrome/Firefox, se abre al enchufar) | **Opción B — App de barra de menú (`launchd`)** | Solo una vez para instalar *(o descarga un Release)* |
 
 > **Importante:** macOS permite solo **un** dueño por interfaz USB a la vez. La extensión ahora usa el modo **Auto** por defecto: utiliza automáticamente la App de barra de menú / **Bridge WebSocket** si está activa, y cae a **WebUSB** en Edge/Chrome si no lo está.
@@ -32,7 +32,7 @@ Sin Xcode, sin `make`, sin procesos en segundo plano.
    - **Edge:** `edge://extensions` → activa **Modo de desarrollador** → **Cargar desempaquetada** → elige `extension/`.
    - **Chrome:** `chrome://extensions` → activa **Modo de desarrollador** → **Cargar descomprimida** → elige `extension/`.
 3. **Autoriza el USB (una sola vez):** abre el popup de **PowerA MacAdapter** (bilingüe **EN / ES**, con botón **EN/ES** en la cabecera), deja **Auto** o **WebUSB** seleccionado, pulsa **Autorizar control USB**, y en la pestaña `pair.html` pulsa **Seleccionar control PowerA por USB**.
-4. **Verifica `ON` y juega:** prueba en `web/tester.html` (modo **Gamepad API**), `https://hardwaretester.com/gamepad` o `https://www.xbox.com/play`.
+4. **Verifica `ON` y juega:** prueba en `web/tester.html` (modo **Gamepad API**), `https://hardwaretester.com/gamepad`, `https://luna.amazon.com` o `https://www.xbox.com/play`.
 
 > **Firefox:** Firefox no soporta WebUSB, así que funciona con la **Opción B** (App de barra de menú / Bridge WebSocket). Ejecuta `make extensions` (o descarga `powera-extension-firefox-v*.xpi` desde GitHub Releases) y carga `build/extension-firefox/manifest.json` en `about:debugging#/runtime/this-firefox` → **Cargar complemento temporal...**.
 
@@ -199,7 +199,7 @@ Control PowerA USB (0x20d6:0x200a)
 Opción B — App automática de barra de menú / Puente unificado (un solo dueño USB):
 Control PowerA USB (0x20d6:0x200a) -> launchd dispara PowerA MacAdapter.app
   -> IOKit / GIP (src/gip_usb.c)
-     ├── Navegador Chromium en foco + WS -> ws://127.0.0.1:19876 -> Extensión -> navigator.getGamepads()
+     ├── Navegador Chromium / Firefox en foco + WS -> ws://127.0.0.1:19876 -> Extensión -> navigator.getGamepads()
      └── App nativa de macOS en foco     -> CGEvent (src/cg_mapper.c) -> teclado / ratón / scroll
 ```
 
@@ -212,7 +212,7 @@ Control PowerA USB (0x20d6:0x200a) -> launchd dispara PowerA MacAdapter.app
 | `extension/pair.{html,js}` | Pestaña dedicada para autorizar con `navigator.usb.requestDevice()` y olvidar dispositivos. |
 | `extension/background.js` | Script MV3 (Auto / WebUSB / Bridge WebSocket, compatible con Firefox y Chromium). |
 | `extension/content-relay.js` | Script `ISOLATED` que reenvía estado y vibración. |
-| `extension/content-inject.js` | Script `MAIN` que envuelve `navigator.getGamepads()` como `Xbox Wireless Controller` W3C. |
+| `extension/content-inject.js` | Script `MAIN` que envuelve `navigator.getGamepads()` con prototipos nativos `Gamepad`/`GamepadEvent`, replay tardío de `gamepadconnected` (Amazon Luna, Xbox Cloud Gaming) y soporte para iframes `about:blank`/`blob:`. |
 | `extension/popup.{html,css,js}` | UI del popup (Auto/WebUSB/Bridge, selector EN/ES, monitor en vivo, deadzone, Share→Guide, vibración). |
 | `src/tester_window.{h,m}` | Ventana nativa de macOS para probar y pintar el control (silueta a 60 Hz, recorrido de sticks, vibración). |
 | `src/powera_menubar.m` | App nativa de barra de menú (`PowerA MacAdapter.app`) con auto-switch, menú EN/ES, selector de perfil y `--exit-on-disconnect`. |
@@ -242,7 +242,7 @@ Control PowerA USB (0x20d6:0x200a) -> launchd dispara PowerA MacAdapter.app
 ## Alcance y limitaciones actuales
 
 - **Cubierto hoy:**
-  - **Navegadores Chromium** (Edge / Chrome) vía **WebUSB directo** (sin servidor) o **Bridge WebSocket**: 2 sticks analógicos con *deadzone* suavizada, gatillos analógicos `LT`/`RT`, 18 botones W3C (incluido `Share`), 250 Hz y vibración `dual-rumble`.
+  - **Navegadores Chromium y Firefox** (Amazon Luna, Xbox Cloud Gaming, testers web) vía **WebUSB directo** (Chromium, sin servidor) o **Bridge WebSocket**: 2 sticks analógicos con *deadzone* suavizada, gatillos analógicos `LT`/`RT`, 18 botones W3C (incluido `Share`), 250 Hz y vibración `dual-rumble`.
   - **Apps y juegos nativos de macOS** vía mapeo `CGEvent` teclado/ratón/scroll con perfiles JSON y cambio automático navegador ↔ apps nativas.
   - **App de barra de menú *plug & play*** iniciada automáticamente por `launchd` al enchufar el USB y cerrada al desconectar.
   - Funciona sin desactivar **SIP**, sin cuenta Apple Developer y sin modificar el firmware del control.

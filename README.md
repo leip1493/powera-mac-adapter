@@ -18,7 +18,7 @@ Plug-and-play adapter for wired **PowerA Xbox Series X|S** controllers on **macO
 
 | Goal | Setup | Terminal needed? |
 | --- | --- | --- |
-| **Only browser games** (Xbox Cloud Gaming, web testers) | **Option A — WebUSB extension** (Edge/Chrome) | No (no build, no server) |
+| **Only browser games** (Amazon Luna, Xbox Cloud Gaming, web testers) | **Option A — WebUSB extension** (Edge/Chrome) | No (no build, no server) |
 | **Browser + native macOS apps** (Edge/Chrome/Firefox, auto-launch on plug-in) | **Option B — Menu Bar App (`launchd`)** | Only once to install *(or download a Release)* |
 
 > **Important:** macOS allows only **one** owner per USB interface at a time. The browser extension now defaults to **Auto** mode: it automatically uses the Menu Bar App / **Bridge WebSocket** when running, and falls back to **WebUSB** on Edge/Chrome when it is not.
@@ -32,7 +32,7 @@ No Xcode, no `make`, no background process.
    - **Edge:** `edge://extensions` → enable **Developer mode** → **Load unpacked** → select `extension/`.
    - **Chrome:** `chrome://extensions` → enable **Developer mode** → **Load unpacked** → select `extension/`.
 3. **Authorize USB (one-time):** open the **PowerA MacAdapter** popup (auto-localized **EN / ES**, with an **EN/ES** toggle in the header), keep **Auto** or **WebUSB** selected, click **Authorize USB controller**, then in `pair.html` click **Select PowerA USB controller** and pick your controller.
-4. **Check `ON` and play:** test with `web/tester.html` (**Gamepad API** mode), `https://hardwaretester.com/gamepad`, or `https://www.xbox.com/play`.
+4. **Check `ON` and play:** test with `web/tester.html` (**Gamepad API** mode), `https://hardwaretester.com/gamepad`, `https://luna.amazon.com`, or `https://www.xbox.com/play`.
 
 > **Firefox:** Firefox does not support WebUSB, so it works with **Option B** (Menu Bar App / Bridge WebSocket). Run `make extensions` (or download `powera-extension-firefox-v*.xpi` from GitHub Releases) and load `build/extension-firefox/manifest.json` via `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on...**.
 
@@ -42,7 +42,7 @@ No Xcode, no `make`, no background process.
 | `WAIT` | Amber | Extension active, waiting for controller (or USB not yet authorized). |
 | `OFF` | Gray | Extension disabled or WebSocket bridge disconnected. |
 
-> **Daily use:** once authorized, unplugging and replugging reconnects automatically (*hot-plug*). From the popup you can tune **Zona muerta** (`10%` default) and **Share como botón Guide**.
+> **Daily use:** once authorized, unplugging and replugging reconnects automatically (*hot-plug*). From the popup you can tune **Deadzone** (`10%` default) and **Share as Guide button**.
 
 ## Option B Automatic macOS Menu Bar App
 
@@ -199,7 +199,7 @@ PowerA USB (0x20d6:0x200a)
 Option B — Automatic Menu Bar App / Unified Bridge (single USB owner):
 PowerA USB (0x20d6:0x200a) -> launchd triggers PowerA MacAdapter.app
   -> IOKit / GIP (src/gip_usb.c)
-     ├── Chromium focused + WS client -> ws://127.0.0.1:19876 -> Extension -> navigator.getGamepads()
+     ├── Chromium / Firefox focused + WS client -> ws://127.0.0.1:19876 -> Extension -> navigator.getGamepads()
      └── Native macOS app focused     -> CGEvent (src/cg_mapper.c) -> keyboard / mouse / scroll
 ```
 
@@ -212,7 +212,7 @@ PowerA USB (0x20d6:0x200a) -> launchd triggers PowerA MacAdapter.app
 | `extension/pair.{html,js}` | Dedicated tab for `navigator.usb.requestDevice()` authorization and device reset. |
 | `extension/background.js` | MV3 background script (Auto / WebUSB / Bridge WebSocket, Firefox + Chromium compatibility). |
 | `extension/content-relay.js` | `ISOLATED` content script relaying gamepad state and rumble. |
-| `extension/content-inject.js` | `MAIN` content script wrapping `navigator.getGamepads()` as standard W3C `Xbox Wireless Controller`. |
+| `extension/content-inject.js` | `MAIN` content script wrapping `navigator.getGamepads()` with native `Gamepad`/`GamepadEvent` prototypes, late `gamepadconnected` replay (Amazon Luna, Xbox Cloud Gaming), and `about:blank`/`blob:` iframe support. |
 | `extension/popup.{html,css,js}` | Popup UI (Auto/WebUSB/Bridge switcher, EN/ES toggle, live monitor, deadzone, Share→Guide, rumble test). |
 | `src/tester_window.{h,m}` | Native macOS paintable Controller Tester window (60 Hz silhouette, stick trails, rumble). |
 | `src/powera_menubar.m` | Native macOS menu bar app (`PowerA MacAdapter.app`) with auto-switch, EN/ES menu, profile selector, and `--exit-on-disconnect`. |
@@ -242,7 +242,7 @@ PowerA USB (0x20d6:0x200a) -> launchd triggers PowerA MacAdapter.app
 ## Current Scope and Limitations
 
 - **Covered today:**
-  - **Chromium browsers** (Edge / Chrome) via direct **WebUSB** (no server) or **Bridge WebSocket**: 2 analog sticks with smooth deadzone, analog `LT`/`RT`, 18 W3C buttons (including `Share`), 250 Hz polling, and `dual-rumble`.
+  - **Chromium & Firefox browsers** (Amazon Luna, Xbox Cloud Gaming, web testers) via direct **WebUSB** (Chromium, no server) or **Bridge WebSocket**: 2 analog sticks with smooth deadzone, analog `LT`/`RT`, 18 W3C buttons (including `Share`), 250 Hz polling, and `dual-rumble`.
   - **Native macOS apps and games** via `CGEvent` keyboard/mouse/scroll mapping with JSON profiles and automatic browser ↔ native switching.
   - **Plug-and-play menu bar app** launched automatically by `launchd` on USB connect and closed automatically on disconnect.
   - Works without disabling **SIP**, without an Apple Developer account, and without modifying controller firmware.
