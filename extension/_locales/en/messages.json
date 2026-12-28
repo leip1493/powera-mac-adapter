@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "PowerA MacAdapter"
+  },
+  "extDescription": {
+    "message": "Injects a standard Xbox gamepad into the browser Gamepad API for wired PowerA controllers on macOS (Auto, direct WebUSB, or Bridge WebSocket for Chrome, Edge, and Firefox)."
+  }
+}

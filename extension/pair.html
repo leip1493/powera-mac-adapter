@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Autorizar control USB — PowerA MacAdapter</title>
+  <title data-i18n="pairPageTitle">Authorize USB controller — PowerA MacAdapter</title>
   <style>
     @layer tokens, base, components;
 
@@ -240,37 +240,38 @@
     <header class="header">
       <img src="icons/icon48.png" alt="" width="36" height="36">
       <div>
-        <h1>Autorizar control PowerA por USB</h1>
-        <p class="subtitle">Modo WebUSB directo en Microsoft Edge / Chrome — sin servidor local</p>
+        <h1 data-i18n="pairHeading">Authorize PowerA USB controller</h1>
+        <p class="subtitle" data-i18n="pairSubtitle">Direct WebUSB mode in Microsoft Edge / Chrome — no local server</p>
       </div>
     </header>
 
     <section class="section" aria-labelledby="devices-title">
-      <h2 id="devices-title">Dispositivos autorizados actualmente</h2>
+      <h2 id="devices-title" data-i18n="pairDevicesTitle">Currently authorized devices</h2>
       <ul id="device-list" class="device-list">
-        <li class="device-empty">Buscando dispositivos autorizados...</li>
+        <li class="device-empty" data-i18n="pairSearching">Checking authorized devices...</li>
       </ul>
     </section>
 
     <div class="actions">
-      <button id="select-btn" type="button" class="btn btn-primary">
-        Seleccionar control PowerA por USB
+      <button id="select-btn" type="button" class="btn btn-primary" data-i18n="pairSelectBtn">
+        Select PowerA USB controller
       </button>
-      <button id="retry-btn" type="button" class="btn btn-secondary">
-        Reintentar conexión
+      <button id="retry-btn" type="button" class="btn btn-secondary" data-i18n="pairRetryBtn">
+        Retry connection
       </button>
-      <button id="forget-btn" type="button" class="btn btn-danger" disabled>
-        Olvidar autorizados
+      <button id="forget-btn" type="button" class="btn btn-danger" disabled data-i18n="pairForgetBtn">
+        Forget authorized
       </button>
     </div>
 
     <div id="status-box" class="status-box" role="status" aria-live="polite" hidden></div>
 
     <p class="hint">
-      Solo necesitas autorizar el control una vez. Si antes ejecutaste <code>./build/powera_bridge</code>, ciérralo con <code>Ctrl+C</code> para que el navegador pueda abrir la interfaz USB.
+      <span data-i18n="pairHintPrefix">You only need to authorize the controller once. If </span><code>powera_bridge</code><span data-i18n="pairHintEnd"> or the Menu Bar App is running, use Auto or Bridge WebSocket mode instead.</span>
     </p>
   </main>
 
+  <script src="i18n.js"></script>
   <script src="pair.js"></script>
 </body>
 </html>

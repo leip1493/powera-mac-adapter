@@ -2,7 +2,7 @@
 
 [English](README.md) | **Español**
 
-Adaptador *plug & play* para controles con cable **PowerA para Xbox Series X|S** en **macOS (Apple Silicon)** — funciona en **Microsoft Edge / Google Chrome** y en **apps nativas de macOS**. Corre en espacio de usuario con **cero dependencias externas**, **sin desactivar SIP** y **sin modificar el firmware del control**.
+Adaptador *plug & play* para controles con cable **PowerA para Xbox Series X|S** en **macOS** — funciona en **Microsoft Edge / Google Chrome / Firefox** y en **apps nativas de macOS**. Corre en espacio de usuario con **cero dependencias externas**, **sin desactivar SIP** y **sin modificar el firmware del control**. Incluye interfaz bilingüe **English / Español** automática según el idioma del sistema o navegador.
 
 ## Índice
 
@@ -18,10 +18,10 @@ Adaptador *plug & play* para controles con cable **PowerA para Xbox Series X|S**
 
 | Objetivo | Configuración | ¿Requiere terminal? |
 | --- | --- | --- |
-| **Solo juegos en navegador** (Xbox Cloud Gaming, testers web) | **Opción A — Extensión WebUSB** | No (sin compilar ni servidor) |
-| **Navegador + apps nativas de macOS** (se abre al enchufar y se cierra al desenchufar) | **Opción B — App de barra de menú (`launchd`)** | Solo una vez para instalar |
+| **Solo juegos en navegador** (Xbox Cloud Gaming, testers web) | **Opción A — Extensión WebUSB** (Edge/Chrome) | No (sin compilar ni servidor) |
+| **Navegador + apps nativas de macOS** (Edge/Chrome/Firefox, se abre al enchufar) | **Opción B — App de barra de menú (`launchd`)** | Solo una vez para instalar *(o descarga un Release)* |
 
-> **Importante:** macOS permite solo **un** dueño por interfaz USB a la vez. No dejes la extensión en **USB directo (WebUSB)** mientras usas la App de barra de menú o las herramientas CLI (`powera_bridge` / `powera_keys`).
+> **Importante:** macOS permite solo **un** dueño por interfaz USB a la vez. La extensión ahora usa el modo **Auto** por defecto: utiliza automáticamente la App de barra de menú / **Bridge WebSocket** si está activa, y cae a **WebUSB** en Edge/Chrome si no lo está.
 
 ## Opción A Solo navegador WebUSB
 
@@ -31,8 +31,10 @@ Sin Xcode, sin `make`, sin procesos en segundo plano.
 2. **Carga la extensión desempaquetada** en Edge o Chrome:
    - **Edge:** `edge://extensions` → activa **Modo de desarrollador** → **Cargar desempaquetada** → elige `extension/`.
    - **Chrome:** `chrome://extensions` → activa **Modo de desarrollador** → **Cargar descomprimida** → elige `extension/`.
-3. **Autoriza el USB (una sola vez):** abre el popup de **PowerA MacAdapter**, confirma que está en **USB directo (sin server)**, pulsa **Autorizar control USB**, y en la pestaña `pair.html` pulsa **Seleccionar control PowerA por USB**.
+3. **Autoriza el USB (una sola vez):** abre el popup de **PowerA MacAdapter** (bilingüe **EN / ES**, con botón **EN/ES** en la cabecera), deja **Auto** o **WebUSB** seleccionado, pulsa **Autorizar control USB**, y en la pestaña `pair.html` pulsa **Seleccionar control PowerA por USB**.
 4. **Verifica `ON` y juega:** prueba en `web/tester.html` (modo **Gamepad API**), `https://hardwaretester.com/gamepad` o `https://www.xbox.com/play`.
+
+> **Firefox:** Firefox no soporta WebUSB, así que funciona con la **Opción B** (App de barra de menú / Bridge WebSocket). Ejecuta `make extensions` (o descarga `powera-extension-firefox-v*.xpi` desde GitHub Releases) y carga `build/extension-firefox/manifest.json` en `about:debugging#/runtime/this-firefox` → **Cargar complemento temporal...**.
 
 | Insignia | Color | Significado |
 | --- | --- | --- |
@@ -48,25 +50,28 @@ La experiencia más cómoda si usas **navegador + apps nativas**: aparece un ico
 
 ### 1. Instalar una sola vez
 
-Requiere macOS con Xcode Command Line Tools (`clang`):
+**Desde GitHub Releases (sin Xcode):** descarga `PowerA-MacAdapter-v*-macos.dmg` o `.zip` (universal `arm64` + `x86_64`), ábrelo/descomprímelo y ejecuta `./install-launchagent.sh` *(instala la app precompilada directamente)*.
+
+**O compilar desde el código fuente** (requiere Xcode Command Line Tools / `clang`):
 
 ```bash
 ./scripts/install-launchagent.sh
 ```
 
-Esto compila `PowerA MacAdapter.app`, la instala en `~/Library/Application Support/PowerAMacAdapter/` y registra un agente `launchd` que escucha el USB `0x20d6:0x200a`.
+Esto compila `PowerA MacAdapter.app`, la instala en `~/Applications/PowerA MacAdapter.app` *(visible en Finder/Spotlight)* y registra un agente `launchd` que escucha el USB `0x20d6:0x200a`.
 
 ### 2. Configuración inicial (una sola vez)
 
-1. En el popup de la extensión de Edge/Chrome (si usas navegador), cambia el modo a **Bridge WebSocket**.
-2. La primera vez que aparezca el icono de mando junto al reloj, haz clic → **Accesibilidad requerida — Abrir Ajustes...** y activa **PowerA MacAdapter** en **Ajustes del Sistema → Privacidad y seguridad → Accesibilidad** *(sin tocar SIP)*.
+1. En el popup de la extensión (Edge / Chrome / Firefox), deja el modo **Auto** seleccionado *(se conecta automáticamente a la App de barra de menú sin conflictos USB)*.
+2. La primera vez que aparezca el icono de mando junto al reloj, haz clic → **Accesibilidad requerida — Abrir Ajustes...** y activa **PowerA MacAdapter** en **Ajustes del Sistema → Privacidad y seguridad → Accesibilidad** *(sin tocar SIP)*. Puedes cambiar el idioma cuando quieras en **Idioma / Language**.
 
 ### 3. Uso diario (*plug & play*)
 
 - **Enchufas el USB:** aparece el icono junto al reloj automáticamente.
-- **En Edge / Chrome / Brave / Arc / Vivaldi:** funciona como mando Xbox W3C con vibración *(pausa teclado/ratón automáticamente)*.
+- **En Edge / Chrome / Brave / Arc / Vivaldi / Firefox / Zen / LibreWolf:** funciona como mando Xbox W3C con vibración *(pausa teclado/ratón automáticamente)*.
 - **En cualquier app nativa de macOS:** cambia automáticamente a teclado/ratón/scroll según el perfil elegido.
 - **Desenchufas el USB:** suelta todas las teclas, cierra el WebSocket y se apaga solo.
+- **Probar todos los botones visualmente:** haz clic en el ícono junto al reloj → **Probador visual del control...** (`Cmd+T`) para abrir la silueta Xbox nativa que pinta cada botón probado (`18/18`), dibuja el recorrido de los sticks, pausa teclado/ratón mientras está abierta e incluye **Probar vibración**.
 
 ### Perfiles incluidos (se cambian en 1 clic desde el icono)
 
@@ -80,10 +85,14 @@ Esto compila `PowerA MacAdapter.app`, la instala en `~/Library/Application Suppo
 ### Comandos útiles
 
 ```bash
+make cert                                        # Una sola vez: certificado local para no perder Accesibilidad
+make update                                      # Recompila, firma, actualiza extensiones y relanza en vivo
 make app && open "build/PowerA MacAdapter.app"   # Probar manualmente sin instalar LaunchAgent
 ./scripts/uninstall-launchagent.sh               # Desinstalar LaunchAgent y app instalada
 tail -f ~/Library/Logs/powera-mac-adapter.log    # Ver logs del LaunchAgent
 ```
+
+> **Actualizaciones en 1 comando:** ejecuta `make cert` una sola vez para crear un certificado local gratuito (`PowerA MacAdapter Local`) en tu Llavero. Después, `make update` recompila, firma con tu certificado, refresca las extensiones y relanza la app automáticamente sin desenchufar el USB ni volver a pedir Accesibilidad. Sin certificado local, las actualizaciones ad-hoc limpian automáticamente el permiso obsoleto (`tccutil reset Accessibility com.powera.macadapter`).
 
 ## Modelo soportado y verificado
 
@@ -101,6 +110,8 @@ Sin Homebrew, `libusb` ni paquetes externos — solo frameworks nativos de macOS
 
 ```bash
 make                # Compila usb_probe, powera_bridge, powera_keys y PowerA MacAdapter.app
+make extensions     # Genera build/extension-chromium/ y build/extension-firefox/
+make dist           # Empaqueta .zip/.dmg de macOS, .zip Chromium, .xpi Firefox y SHA256SUMS.txt
 make test           # Ejecuta pruebas unitarias y valida profiles/*.json
 make app            # Compila solo build/PowerA MacAdapter.app
 make powera_bridge  # Compila solo build/powera_bridge
@@ -194,13 +205,17 @@ Control PowerA USB (0x20d6:0x200a) -> launchd dispara PowerA MacAdapter.app
 
 | Ruta | Descripción |
 | --- | --- |
+| `extension/i18n.js` | Diccionario bilingüe EN/ES y detección automática de idioma para la extensión. |
+| `extension/manifest.firefox.json` | Manifest MV3 para Firefox (`background.scripts` event page, ajustes Gecko). |
+| `extension/_locales/{en,es}/messages.json` | Localización de metadatos de la extensión (inglés por defecto + español). |
 | `extension/webusb-gip.js` | Driver WebUSB GIP en el Service Worker (`0x20`/`0x07`, deadzone, inversión Y, vibración, *hot-plug*). |
 | `extension/pair.{html,js}` | Pestaña dedicada para autorizar con `navigator.usb.requestDevice()` y olvidar dispositivos. |
-| `extension/background.js` | Service Worker MV3 (modo `webusb`/`websocket`, persistencia e insignia). |
+| `extension/background.js` | Script MV3 (Auto / WebUSB / Bridge WebSocket, compatible con Firefox y Chromium). |
 | `extension/content-relay.js` | Script `ISOLATED` que reenvía estado y vibración. |
 | `extension/content-inject.js` | Script `MAIN` que envuelve `navigator.getGamepads()` como `Xbox Wireless Controller` W3C. |
-| `extension/popup.{html,css,js}` | UI del popup (selector de modo, monitor en vivo, deadzone, Share→Guide, vibración). |
-| `src/powera_menubar.m` | App nativa de barra de menú (`PowerA MacAdapter.app`) con auto-switch, selector de perfil y `--exit-on-disconnect`. |
+| `extension/popup.{html,css,js}` | UI del popup (Auto/WebUSB/Bridge, selector EN/ES, monitor en vivo, deadzone, Share→Guide, vibración). |
+| `src/tester_window.{h,m}` | Ventana nativa de macOS para probar y pintar el control (silueta a 60 Hz, recorrido de sticks, vibración). |
+| `src/powera_menubar.m` | App nativa de barra de menú (`PowerA MacAdapter.app`) con auto-switch, menú EN/ES, selector de perfil y `--exit-on-disconnect`. |
 | `src/powera_bridge.c` | Puente CLI unificado (WebSocket + auto-switch opcional a `CGEvent`). |
 | `src/powera_keys.c` | Mapeador CLI independiente teclado/ratón/scroll (`CGEvent`). |
 | `src/gip_usb.{h,c}` | Lector reutilizable IOKit GIP USB con *hot-plug* y zona muerta suavizada. |
@@ -208,10 +223,14 @@ Control PowerA USB (0x20d6:0x200a) -> launchd dispara PowerA MacAdapter.app
 | `src/ws_server.{h,c}` | Servidor WebSocket RFC 6455 ligero sobre `127.0.0.1` (hasta 8 clientes). |
 | `src/keymap_profile.{h,c}` | Parser JSON de perfiles sin dependencias y tabla de keycodes ANSI/combos. |
 | `src/cg_mapper.{h,c}` | Motor de mapeo (refcounting, histéresis, curvas sub-píxel) y emisor `CGEvent`. |
-| `src/macos_focus.{h,m}` | Detector de app activa en macOS (`NSWorkspace`) para auto-switch navegador ↔ apps nativas. |
-| `resources/Info.plist` | Metadatos del bundle macOS (`LSUIElement=true`, sin icono en el Dock). |
-| `scripts/install-launchagent.sh` | Compila, instala y registra el agente `launchd` por USB (`0x20d6:0x200a`). |
+| `src/macos_focus.{h,m}` | Detector de app activa en macOS (`NSWorkspace`) para auto-switch Chromium/Firefox ↔ apps nativas. |
+| `resources/Info.plist` | Metadatos del bundle macOS (`LSUIElement=true`, idiomas `en`/`es`, v0.4.0). |
+| `scripts/build-extensions.sh` | Genera `build/extension-chromium/` y `build/extension-firefox/` desde la misma fuente. |
+| `scripts/package-release.sh` | Empaqueta artefactos de release universal/nativo (`.zip`, `.dmg`, `.xpi`, `SHA256SUMS.txt`). |
+| `scripts/setup-local-cert.sh` | Asistente único que crea un certificado local de firma para conservar Accesibilidad al actualizar. |
+| `scripts/install-launchagent.sh` | Compila (o usa `--prebuilt`), instala en `~/Applications/`, firma, registra `launchd` y relanza en vivo. |
 | `scripts/uninstall-launchagent.sh` | Descarga y elimina el agente `launchd` y la app instalada. |
+| `.github/workflows/{ci,release}.yml` | CI de GitHub Actions y publicación automática de releases universales por tag. |
 | `profiles/*.json` | Perfiles JSON listos para usar (`desktop-media`, `fps-wasd`, `platformer-arrows`). |
 | `tools/usb_probe.c` | CLI de diagnóstico USB (`--list` y `--monitor`). |
 | `tools/gip_report.{h,c}` | Decodificador GIP, deduplicación y generador de informes Markdown. |

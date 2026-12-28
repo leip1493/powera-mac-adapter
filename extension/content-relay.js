@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  const extApi = typeof browser !== "undefined" ? browser : chrome;
+
   if (window.__poweraMacAdapterRelayInstalled) return;
   window.__poweraMacAdapterRelayInstalled = true;
 
@@ -32,7 +34,7 @@
 
   function isContextValid() {
     try {
-      return Boolean(chrome && chrome.runtime && chrome.runtime.id);
+      return Boolean(extApi && extApi.runtime && extApi.runtime.id);
     } catch {
       return false;
     }
@@ -58,7 +60,7 @@
     if (port || !isContextValid()) return;
 
     try {
-      const nextPort = chrome.runtime.connect({ name: "powera-gamepad" });
+      const nextPort = extApi.runtime.connect({ name: "powera-gamepad" });
       port = nextPort;
       reconnectAttempt = 0;
 

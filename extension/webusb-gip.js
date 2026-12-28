@@ -101,18 +101,29 @@
     return best;
   }
 
-  function formatUsbError(err, stage) {
-    const name = err && err.name ? String(err.name) : "Error";
-    const message = err && err.message ? String(err.message) : String(err);
-    let hint = "";
-    if (
+  function isBusyError(err, stage) {
+    const name = err && err.name ? String(err.name) : "";
+    const message = err && err.message ? String(err.message) : String(err || "");
+    return (
       stage === "open" ||
       stage === "selectConfiguration" ||
       stage === "claimInterface" ||
       /claim|open|busy|in use|access|configuration/i.test(`${name} ${message}`)
-    ) {
-      hint =
-        ' (Si powera_bridge o powera_keys esta usando el control, cambia la extension a modo "Bridge WebSocket" o cierra esa app con Ctrl+C y reintenta.)';
+    );
+  }
+
+  function formatUsbError(err, stage) {
+    const name = err && err.name ? String(err.name) : "Error";
+    const message = err && err.message ? String(err.message) : String(err);
+    let hint = "";
+    if (isBusyError(err, stage)) {
+      const i18n = globalThis.PowerAI18n;
+      if (i18n && typeof i18n.t === "function") {
+        hint = i18n.t(i18n.resolveLang("auto"), "usbBusyHint");
+      } else {
+        hint =
+          ' (If PowerA MacAdapter / powera_bridge / powera_keys is using the controller, switch the extension to Auto or Bridge WebSocket mode, or close that app and retry.)';
+      }
     }
     return `${name}: ${message}${hint}`;
   }
@@ -172,6 +183,7 @@
       this.shareRaw = false;
       this.lastRawInput = null;
       this.lastEmittedState = null;
+      this.lastErrorIsBusy = false;
       this.currentState = this._emptyState();
 
       this._handleConnect = this._handleConnect.bind(this);
@@ -200,6 +212,7 @@
         ready: this.ready,
         connected: Boolean(this.currentState.connected),
         lastError: this.lastError,
+        lastErrorIsBusy: Boolean(this.lastErrorIsBusy),
       });
     }
 
@@ -271,6 +284,7 @@
       } catch (err) {
         this.authorizedCount = 0;
         this.lastError = formatUsbError(err, "getDevices");
+        this.lastErrorIsBusy = isBusyError(err, "getDevices");
         return [];
       }
     }
@@ -279,7 +293,10 @@
       if (!WebUSBGipDriver.isSupported()) {
         this.ready = false;
         this.authorizedCount = 0;
-        this.lastError = "WebUSB no esta disponible en este navegador.";
+        this.lastError = globalThis.PowerAI18n
+          ? globalThis.PowerAI18n.t(globalThis.PowerAI18n.resolveLang("auto"), "usbUnavailable")
+          : "WebUSB is not available in this browser.";
+        this.lastErrorIsBusy = false;
         this._emitStatus();
         return false;
       }
@@ -297,6 +314,7 @@
       await this._teardownDevice(true);
       this.ready = false;
       this.lastError = "";
+      this.lastErrorIsBusy = false;
       this._emitState(this._emptyState(), true);
       this._emitStatus();
     }
@@ -318,7 +336,10 @@
       if (!this.running) return false;
       if (!WebUSBGipDriver.isSupported()) {
         this.ready = false;
-        this.lastError = "WebUSB no esta disponible en este navegador.";
+        this.lastError = globalThis.PowerAI18n
+          ? globalThis.PowerAI18n.t(globalThis.PowerAI18n.resolveLang("auto"), "usbUnavailable")
+          : "WebUSB is not available in this browser.";
+        this.lastErrorIsBusy = false;
         this._emitStatus();
         return false;
       }
@@ -337,6 +358,7 @@
       if (matching.length === 0) {
         this.ready = false;
         this.lastError = "";
+        this.lastErrorIsBusy = false;
         this._emitState(this._emptyState(), false);
         this._emitStatus();
         return false;
@@ -349,6 +371,7 @@
       if (this.connecting || !this.running) return false;
       this.connecting = true;
       this.lastError = "";
+      this.lastErrorIsBusy = false;
 
       let stage = "open";
       try {
@@ -385,6 +408,7 @@
         this.endpoints = endpoints;
         this.ready = true;
         this.lastError = "";
+        this.lastErrorIsBusy = false;
         this.guideRaw = false;
         this.shareRaw = false;
         this.lastRawInput = null;
@@ -409,6 +433,7 @@
         return true;
       } catch (err) {
         this.lastError = formatUsbError(err, stage);
+        this.lastErrorIsBusy = isBusyError(err, stage);
         this.ready = false;
         try {
           if (device && device.opened) {
@@ -625,6 +650,7 @@
         return true;
       } catch (err) {
         this.lastError = formatUsbError(err, "rumble");
+        this.lastErrorIsBusy = isBusyError(err, "rumble");
         this._emitStatus();
         return false;
       }
@@ -639,5 +665,7 @@
     GIP_POWER_ON,
     WebUSBGipDriver,
     matchesSupportedDevice,
+    isBusyError,
+    formatUsbError,
   };
 })();

@@ -1,6 +1,9 @@
 (() => {
   "use strict";
 
+  const extApi = typeof browser !== "undefined" ? browser : chrome;
+  const i18n = globalThis.PowerAI18n;
+
   const BUTTON_NAMES = [
     "A",
     "B",
@@ -26,6 +29,7 @@
 
   const els = {
     headerSubtitle: document.getElementById("header-subtitle"),
+    langToggle: document.getElementById("lang-toggle"),
     overallBadge: document.getElementById("overall-badge"),
     overallBadgeText: document.getElementById("overall-badge-text"),
     transportLabel: document.getElementById("transport-label"),
@@ -36,7 +40,10 @@
     deviceMeta: document.getElementById("device-meta"),
     transportError: document.getElementById("transport-error"),
     enabledSwitch: document.getElementById("enabled-switch"),
+    modeSegmented: document.getElementById("mode-segmented"),
+    modeWebusbOption: document.getElementById("mode-webusb-option"),
     modeRadios: Array.from(document.querySelectorAll('input[name="mode"]')),
+    autoHint: document.getElementById("auto-hint"),
     webusbPanel: document.getElementById("webusb-panel"),
     authorizeBtn: document.getElementById("authorize-btn"),
     reconnectBtn: document.getElementById("reconnect-btn"),
@@ -45,6 +52,7 @@
     shareGuideSwitch: document.getElementById("share-guide-switch"),
     portForm: document.getElementById("port-form"),
     portInput: document.getElementById("port-input"),
+    bridgeReconnectBtn: document.getElementById("bridge-reconnect-btn"),
     portError: document.getElementById("port-error"),
     lsDot: document.getElementById("ls-dot"),
     rsDot: document.getElementById("rs-dot"),
@@ -63,6 +71,23 @@
   let feedbackTimer = null;
   let portInputTouched = false;
   let lastSyncedPort = 19876;
+  let currentLangPref = "auto";
+  let currentLang = i18n.resolveLang("auto");
+  let lastRenderedState = null;
+
+  function tr(key, vars) {
+    return i18n.t(currentLang, key, vars);
+  }
+
+  function applyLanguage(pref) {
+    currentLangPref = pref === "en" || pref === "es" ? pref : "auto";
+    currentLang = i18n.resolveLang(currentLangPref);
+    i18n.applyDomTranslations(document, currentLang);
+    els.langToggle.textContent = currentLang.toUpperCase();
+    if (lastRenderedState) {
+      renderState(lastRenderedState);
+    }
+  }
 
   function formatAxis(v) {
     const n = Number.isFinite(v) ? v : 0;
@@ -92,29 +117,65 @@
     els.overallBadgeText.textContent = label;
   }
 
-  function updateTransportLabel(mode, currentPort) {
+  function updateTransportLabel(mode, activeTransport, currentPort, usbSupported) {
     els.transportLabel.replaceChildren();
-    if (mode === "webusb") {
-      els.transportLabel.append("Transporte (");
-      const code = document.createElement("code");
-      code.textContent = "WebUSB";
-      els.transportLabel.append(code, ")");
-      els.headerSubtitle.textContent = "WebUSB directo sin servidor";
-    } else {
-      els.transportLabel.append("Bridge (");
+    const isWs =
+      mode === "websocket" ||
+      (mode === "auto" && (activeTransport === "websocket" || !usbSupported));
+
+    if (isWs) {
+      els.transportLabel.append(tr("bridgeLabelPrefix"));
       const code = document.createElement("code");
       code.textContent = `ws://127.0.0.1:${currentPort}`;
       els.transportLabel.append(code, ")");
-      els.headerSubtitle.textContent = "Puente WebSocket local";
+    } else {
+      els.transportLabel.append(tr("transportLabelPrefix"));
+      const code = document.createElement("code");
+      code.textContent = "WebUSB";
+      els.transportLabel.append(code, ")");
+    }
+
+    if (mode === "auto") {
+      if (!usbSupported) {
+        els.headerSubtitle.textContent = tr("subtitleAutoFirefox");
+      } else if (activeTransport === "websocket") {
+        els.headerSubtitle.textContent = tr("subtitleAutoWs");
+      } else {
+        els.headerSubtitle.textContent = tr("subtitleAutoUsb");
+      }
+    } else if (mode === "webusb") {
+      els.headerSubtitle.textContent = tr("subtitleWebUsb");
+    } else {
+      els.headerSubtitle.textContent = tr("subtitleWebSocket");
     }
   }
 
-  function syncModePanels(mode) {
-    const isWebUsb = mode !== "websocket";
-    els.webusbPanel.hidden = !isWebUsb;
-    els.portForm.hidden = isWebUsb;
+  function syncModePanels(mode, activeTransport, usbSupported) {
+    const normalizedMode = mode === "webusb" || mode === "websocket" ? mode : "auto";
+    els.modeWebusbOption.hidden = !usbSupported;
+    els.modeSegmented.classList.toggle("two-col", !usbSupported);
+
+    if (normalizedMode === "auto") {
+      els.autoHint.hidden = false;
+      els.autoHint.textContent = usbSupported ? tr("autoHintChromium") : tr("autoHintFirefox");
+    } else {
+      els.autoHint.hidden = true;
+      els.autoHint.textContent = "";
+    }
+
+    const showWebUsbPanel =
+      usbSupported &&
+      (normalizedMode === "webusb" ||
+        (normalizedMode === "auto" && activeTransport !== "websocket"));
+    const showPortForm =
+      normalizedMode === "websocket" ||
+      (normalizedMode === "auto" && (activeTransport === "websocket" || !usbSupported));
+
+    els.webusbPanel.hidden = !showWebUsbPanel;
+    els.portForm.hidden = !showPortForm;
+
     for (const radio of els.modeRadios) {
-      radio.checked = radio.value === (isWebUsb ? "webusb" : "websocket");
+      radio.checked = radio.value === normalizedMode;
     }
   }
 
@@ -134,21 +195,29 @@
   }
 
   function renderState(state) {
+    lastRenderedState = state;
+
     const enabled = Boolean(state.enabled);
-    const mode = state.mode === "websocket" ? "websocket" : "webusb";
+    const mode = state.mode === "webusb" || state.mode === "websocket" ? state.mode : "auto";
+    const usbSupported = state.usbSupported !== undefined ? Boolean(state.usbSupported) : true;
+    const activeTransport =
+      state.activeTransport === "websocket" || state.activeTransport === "webusb"
+        ? state.activeTransport
+        : mode === "websocket" || !usbSupported
+          ? "websocket"
+          : "webusb";
     const bridgeConnected = Boolean(state.bridgeConnected);
     const controllerConnected = Boolean(state.connected);
     const currentPort = Number(state.port) || 19876;
     const deadzonePct = Math.round(Math.max(0, Math.min(0.4, Number(state.deadzone) || 0)) * 100);
     const shareAsGuide = state.shareAsGuide !== undefined ? Boolean(state.shareAsGuide) : true;
-    const usbSupported = state.usbSupported !== undefined ? Boolean(state.usbSupported) : true;
     const usbAuthorizedCount = Number(state.usbAuthorizedCount) || 0;
     const lastError = typeof state.lastError === "string" ? state.lastError : "";
 
     els.enabledSwitch.checked = enabled;
     els.shareGuideSwitch.checked = shareAsGuide;
-    syncModePanels(mode);
-    updateTransportLabel(mode, currentPort);
+    syncModePanels(mode, activeTransport, usbSupported);
+    updateTransportLabel(mode, activeTransport, currentPort, usbSupported);
 
     if (document.activeElement !== els.deadzoneInput) {
       els.deadzoneInput.value = String(Math.min(30, deadzonePct));
@@ -164,45 +233,45 @@
 
     if (!enabled) {
       setBadgeState("off", "OFF");
-      setPillState(els.bridgeStatus, els.bridgeStatusText, "off", "Pausado");
-      setPillState(els.controllerStatus, els.controllerStatusText, "off", "Desactivado");
-    } else if (mode === "webusb") {
+      setPillState(els.bridgeStatus, els.bridgeStatusText, "off", tr("statusPaused"));
+      setPillState(els.controllerStatus, els.controllerStatusText, "off", tr("statusDisabled"));
+    } else if (activeTransport === "webusb") {
       if (!usbSupported) {
         setBadgeState("off", "OFF");
-        setPillState(els.bridgeStatus, els.bridgeStatusText, "off", "No soportado");
-        setPillState(els.controllerStatus, els.controllerStatusText, "off", "Usa Edge/Chrome");
+        setPillState(els.bridgeStatus, els.bridgeStatusText, "off", tr("statusUnsupported"));
+        setPillState(els.controllerStatus, els.controllerStatusText, "off", tr("statusUseChromium"));
       } else if (controllerConnected) {
         setBadgeState("on", "ON");
-        setPillState(els.bridgeStatus, els.bridgeStatusText, "on", "Listo");
-        setPillState(els.controllerStatus, els.controllerStatusText, "on", "Conectado");
+        setPillState(els.bridgeStatus, els.bridgeStatusText, "on", tr("statusReady"));
+        setPillState(els.controllerStatus, els.controllerStatusText, "on", tr("statusConnected"));
       } else if (lastError) {
         setBadgeState("wait", "WAIT");
-        setPillState(els.bridgeStatus, els.bridgeStatusText, "off", "Error");
-        setPillState(els.controllerStatus, els.controllerStatusText, "wait", "Reintentar");
+        setPillState(els.bridgeStatus, els.bridgeStatusText, "off", tr("statusError"));
+        setPillState(els.controllerStatus, els.controllerStatusText, "wait", tr("statusRetry"));
       } else if (usbAuthorizedCount === 0) {
         setBadgeState("wait", "WAIT");
-        setPillState(els.bridgeStatus, els.bridgeStatusText, "wait", "Sin autorizar");
-        setPillState(els.controllerStatus, els.controllerStatusText, "off", "Pendiente");
+        setPillState(els.bridgeStatus, els.bridgeStatusText, "wait", tr("statusUnauthorized"));
+        setPillState(els.controllerStatus, els.controllerStatusText, "off", tr("statusPending"));
       } else {
         setBadgeState("wait", "WAIT");
-        setPillState(els.bridgeStatus, els.bridgeStatusText, "on", "Listo");
-        setPillState(els.controllerStatus, els.controllerStatusText, "wait", "Sin conectar");
+        setPillState(els.bridgeStatus, els.bridgeStatusText, "on", tr("statusReady"));
+        setPillState(els.controllerStatus, els.controllerStatusText, "wait", tr("statusUnplugged"));
       }
     } else if (!bridgeConnected) {
       setBadgeState("off", "OFF");
-      setPillState(els.bridgeStatus, els.bridgeStatusText, "off", "Desconectado");
-      setPillState(els.controllerStatus, els.controllerStatusText, "off", "Sin bridge");
+      setPillState(els.bridgeStatus, els.bridgeStatusText, "off", tr("statusDisconnected"));
+      setPillState(els.controllerStatus, els.controllerStatusText, "off", tr("statusNoBridge"));
     } else if (!controllerConnected) {
       setBadgeState("wait", "WAIT");
-      setPillState(els.bridgeStatus, els.bridgeStatusText, "on", "Conectado");
-      setPillState(els.controllerStatus, els.controllerStatusText, "wait", "Esperando control");
+      setPillState(els.bridgeStatus, els.bridgeStatusText, "on", tr("statusConnected"));
+      setPillState(els.controllerStatus, els.controllerStatusText, "wait", tr("statusWaitingController"));
     } else {
       setBadgeState("on", "ON");
-      setPillState(els.bridgeStatus, els.bridgeStatusText, "on", "Conectado");
-      setPillState(els.controllerStatus, els.controllerStatusText, "on", "Conectado");
+      setPillState(els.bridgeStatus, els.bridgeStatusText, "on", tr("statusConnected"));
+      setPillState(els.controllerStatus, els.controllerStatusText, "on", tr("statusConnected"));
     }
 
-    if (enabled && mode === "webusb" && lastError) {
+    if (enabled && activeTransport === "webusb" && lastError) {
       els.transportError.textContent = lastError;
       els.transportError.hidden = false;
     } else {
@@ -256,7 +325,7 @@
     if (pressedNames.length === 0) {
       const empty = document.createElement("span");
       empty.className = "chip chip-muted";
-      empty.textContent = "Ninguno";
+      empty.textContent = tr("none");
       els.activeButtons.appendChild(empty);
     } else {
       for (const name of pressedNames) {
@@ -278,16 +347,14 @@
   }
 
   function connectBackground() {
-    port = chrome.runtime.connect({ name: "powera-popup" });
+    port = extApi.runtime.connect({ name: "powera-popup" });
 
     port.onMessage.addListener((msg) => {
       if (!msg || typeof msg !== "object") return;
       if (msg.t === "state") {
         renderState(msg);
       } else if (msg.t === "rumbleResult") {
-        showFeedback(
-          msg.ok ? "Pulso de vibración enviado." : "No se pudo enviar vibración al control."
-        );
+        showFeedback(msg.ok ? tr("rumbleSent") : tr("rumbleFailed"));
       }
     });
 
@@ -298,32 +365,51 @@
     postToBackground({ t: "getState" });
   }
 
+  els.langToggle.addEventListener("click", () => {
+    const next = currentLang === "es" ? "en" : "es";
+    applyLanguage(next);
+    extApi.storage.local.set({ lang: next }).catch(() => {});
+  });
+
   els.enabledSwitch.addEventListener("change", () => {
     const enabled = els.enabledSwitch.checked;
     postToBackground({ t: "setConfig", enabled });
-    showFeedback(enabled ? "Adaptador activado." : "Adaptador desactivado.");
+    showFeedback(enabled ? tr("feedbackEnabled") : tr("feedbackDisabled"));
   });
 
   for (const radio of els.modeRadios) {
     radio.addEventListener("change", () => {
       if (!radio.checked) return;
-      const mode = radio.value === "websocket" ? "websocket" : "webusb";
-      syncModePanels(mode);
+      const mode =
+        radio.value === "webusb" || radio.value === "websocket" ? radio.value : "auto";
+      const usbSupported = lastRenderedState
+        ? Boolean(lastRenderedState.usbSupported)
+        : Boolean(typeof navigator !== "undefined" && navigator.usb);
+      syncModePanels(mode, mode === "websocket" ? "websocket" : "webusb", usbSupported);
       postToBackground({ t: "setConfig", mode });
       showFeedback(
-        mode === "webusb" ? "Modo USB directo activado." : "Modo Bridge WebSocket activado."
+        mode === "auto"
+          ? tr("feedbackModeAuto")
+          : mode === "webusb"
+            ? tr("feedbackModeWebUsb")
+            : tr("feedbackModeBridge")
       );
     });
   }
 
   els.authorizeBtn.addEventListener("click", () => {
-    const url = chrome.runtime.getURL("pair.html");
-    chrome.tabs.create({ url });
+    const url = extApi.runtime.getURL("pair.html");
+    extApi.tabs.create({ url });
   });
 
   els.reconnectBtn.addEventListener("click", () => {
     postToBackground({ t: "reconnect" });
-    showFeedback("Reintentando conexión USB...");
+    showFeedback(tr("feedbackReconnecting"));
+  });
+
+  els.bridgeReconnectBtn.addEventListener("click", () => {
+    postToBackground({ t: "reconnect" });
+    showFeedback(tr("feedbackReconnecting"));
   });
 
   els.deadzoneInput.addEventListener("input", () => {
@@ -335,7 +421,7 @@
   els.shareGuideSwitch.addEventListener("change", () => {
     const shareAsGuide = els.shareGuideSwitch.checked;
     postToBackground({ t: "setConfig", shareAsGuide });
-    showFeedback(shareAsGuide ? "Share mapeado a Guide." : "Share independiente.");
+    showFeedback(shareAsGuide ? tr("feedbackShareOn") : tr("feedbackShareOff"));
   });
 
   els.portInput.addEventListener("blur", () => {
@@ -359,7 +445,7 @@
     }
     lastSyncedPort = validPort;
     postToBackground({ t: "setConfig", port: validPort });
-    showFeedback(`Puerto guardado: ${validPort}.`);
+    showFeedback(tr("feedbackPortSaved", { port: validPort }));
   });
 
   els.rumbleBtn.addEventListener("click", () => {
@@ -371,22 +457,34 @@
     });
   });
 
-  chrome.storage.local
-    .get({ enabled: true, mode: "webusb", port: 19876, deadzone: 0.1, shareAsGuide: true })
+  extApi.storage.local
+    .get({
+      enabled: true,
+      mode: "auto",
+      port: 19876,
+      deadzone: 0.1,
+      shareAsGuide: true,
+      lang: "auto",
+    })
     .then((stored) => {
+      applyLanguage(stored.lang || "auto");
       const initialPort = Number(stored.port) || 19876;
-      const mode = stored.mode === "websocket" ? "websocket" : "webusb";
+      const mode =
+        stored.mode === "webusb" || stored.mode === "websocket" ? stored.mode : "auto";
       const dzPct = Math.round(Math.max(0, Math.min(0.4, Number(stored.deadzone) || 0)) * 100);
+      const usbSupported = Boolean(typeof navigator !== "undefined" && navigator.usb);
       lastSyncedPort = initialPort;
       els.portInput.value = String(initialPort);
       els.enabledSwitch.checked = Boolean(stored.enabled);
       els.deadzoneInput.value = String(Math.min(30, dzPct));
       els.deadzoneVal.textContent = `${dzPct}%`;
       els.shareGuideSwitch.checked = Boolean(stored.shareAsGuide);
-      syncModePanels(mode);
-      updateTransportLabel(mode, initialPort);
+      syncModePanels(mode, usbSupported ? "webusb" : "websocket", usbSupported);
+      updateTransportLabel(mode, usbSupported ? "webusb" : "websocket", initialPort, usbSupported);
     })
-    .catch(() => {});
+    .catch(() => {
+      applyLanguage("auto");
+    });
 
   connectBackground();
 })();

@@ -1,6 +1,9 @@
 (() => {
   "use strict";
 
+  const extApi = typeof browser !== "undefined" ? browser : chrome;
+  const i18n = globalThis.PowerAI18n;
+
   const FILTERS = [
     { vendorId: 0x20d6 },
     { vendorId: 0x24c6 },
@@ -15,6 +18,12 @@
     forgetBtn: document.getElementById("forget-btn"),
     statusBox: document.getElementById("status-box"),
   };
+
+  let currentLang = i18n.resolveLang("auto");
+
+  function tr(key, vars) {
+    return i18n.t(currentLang, key, vars);
+  }
 
   function hex16(val) {
     return `0x${Number(val || 0).toString(16).padStart(4, "0")}`;
@@ -35,12 +44,12 @@
       els.deviceList.replaceChildren();
       const li = document.createElement("li");
       li.className = "device-empty";
-      li.textContent = "Este navegador no soporta WebUSB (navigator.usb).";
+      li.textContent = tr("pairUnsupportedItem");
       els.deviceList.appendChild(li);
       els.selectBtn.disabled = true;
       els.retryBtn.disabled = true;
       els.forgetBtn.disabled = true;
-      showStatus("err", "WebUSB no está disponible. Usa Microsoft Edge o Google Chrome.");
+      showStatus("err", tr("pairUnsupportedErr"));
       return [];
     }
 
@@ -50,7 +59,7 @@
     if (devices.length === 0) {
       const li = document.createElement("li");
       li.className = "device-empty";
-      li.textContent = "Todavía no hay ningún control autorizado.";
+      li.textContent = tr("pairEmpty");
       els.deviceList.appendChild(li);
       els.forgetBtn.disabled = true;
       return devices;
@@ -63,7 +72,7 @@
       li.className = "device-item";
 
       const name = document.createElement("span");
-      name.textContent = dev.productName || "Control Xbox / PowerA";
+      name.textContent = dev.productName || tr("pairFallbackName");
 
       const ids = document.createElement("code");
       ids.textContent = `${hex16(dev.vendorId)}:${hex16(dev.productId)}`;
@@ -77,10 +86,13 @@
   }
 
   function sendBackgroundMessage(msg) {
+    if (typeof browser !== "undefined" && browser.runtime && typeof browser.runtime.sendMessage === "function") {
+      return browser.runtime.sendMessage(msg).catch(() => null);
+    }
     return new Promise((resolve) => {
       try {
-        chrome.runtime.sendMessage(msg, (response) => {
-          if (chrome.runtime.lastError) {
+        extApi.runtime.sendMessage(msg, (response) => {
+          if (extApi.runtime.lastError) {
             resolve(null);
             return;
           }
@@ -93,50 +105,44 @@
   }
 
   async function refreshAndReport() {
-    showStatus("warn", "Conectando el control en segundo plano...");
+    showStatus("warn", tr("pairConnecting"));
     const state = await sendBackgroundMessage({ t: "webusbRefresh" });
     await renderAuthorizedDevices();
 
     if (!state) {
-      showStatus(
-        "err",
-        "No se obtuvo respuesta del service worker de la extensión. Recarga la extensión e inténtalo de nuevo."
-      );
+      showStatus("err", tr("pairNoSw"));
       return;
     }
 
-    if (state.mode !== "webusb") {
-      showStatus(
-        "warn",
-        "El control quedó autorizado, pero la extensión está en modo WebSocket. Cambia a \"USB directo\" en el popup."
-      );
+    if (state.mode === "auto" && state.activeTransport === "websocket") {
+      showStatus("ok", tr("pairAutoBridgeActive"));
+      return;
+    }
+
+    if (state.mode === "websocket") {
+      showStatus("warn", tr("pairWsModeWarn"));
       return;
     }
 
     if (state.connected) {
-      const label = state.device || "Control PowerA";
-      const ids = [state.vid, state.pid].filter(Boolean).join(":");
-      showStatus(
-        "ok",
-        `Conectado: ${label}${ids ? ` (${ids})` : ""}. Ya puedes cerrar esta pestaña y usar Edge/Chrome sin servidor.`
-      );
+      const label = state.device || "PowerA Controller";
+      const idsRaw = [state.vid, state.pid].filter(Boolean).join(":");
+      const ids = idsRaw ? ` (${idsRaw})` : "";
+      showStatus("ok", tr("pairConnected", { label, ids }));
       return;
     }
 
     if (state.lastError) {
-      showStatus("err", `Error WebUSB: ${state.lastError}`);
+      showStatus("err", tr("pairErrorPrefix", { error: state.lastError }));
       return;
     }
 
     if (state.usbAuthorizedCount > 0) {
-      showStatus(
-        "warn",
-        "El control está autorizado, pero no responde todavía. Verifica que esté conectado por USB y que powera_bridge esté cerrado."
-      );
+      showStatus("warn", tr("pairNotResponding"));
       return;
     }
 
-    showStatus("warn", "No hay ningún control autorizado seleccionado todavía.");
+    showStatus("warn", tr("pairNotSelected"));
   }
 
   els.selectBtn.addEventListener("click", async () => {
@@ -149,12 +155,12 @@
       }
     } catch (err) {
       if (err && err.name === "NotFoundError") {
-        showStatus("warn", "Selección cancelada o no se encontró ningún control compatible conectado.");
+        showStatus("warn", tr("pairCancelled"));
         return;
       }
       const name = err && err.name ? err.name : "Error";
       const message = err && err.message ? err.message : String(err);
-      showStatus("err", `No se pudo autorizar el dispositivo (${name}: ${message}).`);
+      showStatus("err", tr("pairAuthFailed", { name, message }));
     }
   });
 
@@ -180,9 +186,7 @@
     await sendBackgroundMessage({ t: "webusbRefresh" });
     showStatus(
       "warn",
-      forgotten > 0
-        ? `Se revocaron ${forgotten} dispositivo(s) autorizado(s).`
-        : "No se pudo revocar ningún dispositivo."
+      forgotten > 0 ? tr("pairRevoked", { count: forgotten }) : tr("pairRevokeNone")
     );
   });
 
@@ -195,17 +199,31 @@
     });
   }
 
-  renderAuthorizedDevices().then(async (devices) => {
-    if (!isSupported() || devices.length === 0) return;
-    const state = await sendBackgroundMessage({ t: "getStatus" });
-    if (state && state.connected && state.mode === "webusb") {
-      const ids = [state.vid, state.pid].filter(Boolean).join(":");
-      showStatus(
-        "ok",
-        `Conectado: ${state.device || "Control PowerA"}${ids ? ` (${ids})` : ""}. Ya puedes cerrar esta pestaña y usar Edge/Chrome sin servidor.`
-      );
-    } else if (state && state.lastError) {
-      showStatus("err", `Error WebUSB: ${state.lastError}`);
-    }
-  });
+  extApi.storage.local
+    .get({ lang: "auto" })
+    .then((stored) => {
+      currentLang = i18n.resolveLang(stored.lang || "auto");
+      i18n.applyDomTranslations(document, currentLang);
+    })
+    .catch(() => {
+      currentLang = i18n.resolveLang("auto");
+      i18n.applyDomTranslations(document, currentLang);
+    })
+    .finally(async () => {
+      const devices = await renderAuthorizedDevices();
+      if (!isSupported() || devices.length === 0) return;
+      const state = await sendBackgroundMessage({ t: "getStatus" });
+      if (state && state.mode === "auto" && state.activeTransport === "websocket") {
+        showStatus("ok", tr("pairAutoBridgeActive"));
+      } else if (state && state.connected && (state.mode === "webusb" || state.activeTransport === "webusb")) {
+        const idsRaw = [state.vid, state.pid].filter(Boolean).join(":");
+        const ids = idsRaw ? ` (${idsRaw})` : "";
+        showStatus(
+          "ok",
+          tr("pairConnected", { label: state.device || "PowerA Controller", ids })
+        );
+      } else if (state && state.lastError) {
+        showStatus("err", tr("pairErrorPrefix", { error: state.lastError }));
+      }
+    });
 })();

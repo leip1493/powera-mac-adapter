@@ -2,7 +2,7 @@
 
 **English** | [Español](README.es.md)
 
-Plug-and-play adapter for wired **PowerA Xbox Series X|S** controllers on **macOS (Apple Silicon)**—works in **Microsoft Edge / Google Chrome** and in **native macOS apps**. Runs completely in user space with **zero external dependencies**, **without disabling SIP**, and **without modifying controller firmware**.
+Plug-and-play adapter for wired **PowerA Xbox Series X|S** controllers on **macOS**—works in **Microsoft Edge / Google Chrome / Firefox** and in **native macOS apps**. Runs completely in user space with **zero external dependencies**, **without disabling SIP**, and **without modifying controller firmware**. Includes a bilingual **English / Spanish** UI that follows your system/browser language automatically.
 
 ## Table of Contents
 
@@ -18,10 +18,10 @@ Plug-and-play adapter for wired **PowerA Xbox Series X|S** controllers on **macO
 
 | Goal | Setup | Terminal needed? |
 | --- | --- | --- |
-| **Only browser games** (Xbox Cloud Gaming, web testers) | **Option A — WebUSB extension** | No (no build, no server) |
-| **Browser + native macOS apps** (auto-launch on plug-in, exits on unplug) | **Option B — Menu Bar App (`launchd`)** | Only once to install |
+| **Only browser games** (Xbox Cloud Gaming, web testers) | **Option A — WebUSB extension** (Edge/Chrome) | No (no build, no server) |
+| **Browser + native macOS apps** (Edge/Chrome/Firefox, auto-launch on plug-in) | **Option B — Menu Bar App (`launchd`)** | Only once to install *(or download a Release)* |
 
-> **Important:** macOS allows only **one** owner per USB interface at a time. Do not keep the extension in **USB directo (WebUSB)** mode while running the Menu Bar App or CLI tools (`powera_bridge` / `powera_keys`).
+> **Important:** macOS allows only **one** owner per USB interface at a time. The browser extension now defaults to **Auto** mode: it automatically uses the Menu Bar App / **Bridge WebSocket** when running, and falls back to **WebUSB** on Edge/Chrome when it is not.
 
 ## Option A Browser Only WebUSB
 
@@ -31,8 +31,10 @@ No Xcode, no `make`, no background process.
 2. **Load the unpacked extension** in Edge or Chrome:
    - **Edge:** `edge://extensions` → enable **Developer mode** → **Load unpacked** → select `extension/`.
    - **Chrome:** `chrome://extensions` → enable **Developer mode** → **Load unpacked** → select `extension/`.
-3. **Authorize USB (one-time):** open the **PowerA MacAdapter** popup *(UI labels are currently in Spanish)*, keep **USB directo (sin server)** selected, click **Autorizar control USB**, then in `pair.html` click **Seleccionar control PowerA por USB** and pick your controller.
+3. **Authorize USB (one-time):** open the **PowerA MacAdapter** popup (auto-localized **EN / ES**, with an **EN/ES** toggle in the header), keep **Auto** or **WebUSB** selected, click **Authorize USB controller**, then in `pair.html` click **Select PowerA USB controller** and pick your controller.
 4. **Check `ON` and play:** test with `web/tester.html` (**Gamepad API** mode), `https://hardwaretester.com/gamepad`, or `https://www.xbox.com/play`.
+
+> **Firefox:** Firefox does not support WebUSB, so it works with **Option B** (Menu Bar App / Bridge WebSocket). Run `make extensions` (or download `powera-extension-firefox-v*.xpi` from GitHub Releases) and load `build/extension-firefox/manifest.json` via `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on...**.
 
 | Badge | Color | Meaning |
 | --- | --- | --- |
@@ -48,25 +50,28 @@ Best daily experience if you use **both** Chromium browsers and native macOS app
 
 ### 1. Install once
 
-Requires macOS with Xcode Command Line Tools (`clang`):
+**From GitHub Releases (no Xcode needed):** download `PowerA-MacAdapter-v*-macos.dmg` or `.zip` (universal `arm64` + `x86_64`), unzip/open it, and run `./install-launchagent.sh` *(it installs the prebuilt app automatically)*.
+
+**Or build from source** (requires Xcode Command Line Tools / `clang`):
 
 ```bash
 ./scripts/install-launchagent.sh
 ```
 
-This builds `PowerA MacAdapter.app`, installs it to `~/Library/Application Support/PowerAMacAdapter/`, and registers a `launchd` USB listener for `0x20d6:0x200a`.
+This builds `PowerA MacAdapter.app`, installs it to `~/Applications/PowerA MacAdapter.app` *(visible in Finder/Spotlight)*, and registers a `launchd` USB listener for `0x20d6:0x200a`.
 
 ### 2. One-time setup
 
-1. In the **PowerA MacAdapter** browser extension popup (if you use Edge/Chrome), switch to **Bridge WebSocket**.
-2. The first time the controller icon appears next to the clock, click it → **Accesibilidad requerida — Abrir Ajustes...** and enable **PowerA MacAdapter** under **System Settings → Privacy & Security → Accessibility** *(no SIP change needed)*.
+1. In the **PowerA MacAdapter** browser extension popup (Edge / Chrome / Firefox), keep **Auto** mode selected *(connects to the Menu Bar App automatically with zero USB conflicts)*.
+2. The first time the controller icon appears next to the clock, click it → **Accessibility required — Open Settings...** *(or Spanish equivalent)* and enable **PowerA MacAdapter** under **System Settings → Privacy & Security → Accessibility** *(no SIP change needed)*. You can switch UI language anytime under **Language / Idioma**.
 
 ### 3. Daily use (plug & play)
 
 - **Plug in USB:** the controller icon appears automatically next to the clock.
-- **In Edge / Chrome / Brave / Arc / Vivaldi:** behaves as a standard W3C Xbox controller with dual-rumble *(keyboard/mouse pauses automatically)*.
+- **In Edge / Chrome / Brave / Arc / Vivaldi / Firefox / Zen / LibreWolf:** behaves as a standard W3C Xbox controller with dual-rumble *(keyboard/mouse pauses automatically)*.
 - **In any native macOS app:** switches automatically to keyboard/mouse/scroll mapping using the selected profile.
 - **Unplug USB:** releases all keys, closes the WebSocket, and quits cleanly.
+- **Test every button visually:** click the menu bar icon → **Controller Tester...** (`Cmd+T`) to open the native paintable Xbox silhouette (pauses keyboard/mouse while open, tracks `18/18` tested buttons, stick range trails, and includes a **Test Rumble** button).
 
 ### Included profiles (switch anytime from the menu bar icon)
 
@@ -80,10 +85,14 @@ This builds `PowerA MacAdapter.app`, installs it to `~/Library/Application Suppo
 ### Useful commands
 
 ```bash
+make cert                                        # One-time local cert so Accessibility survives updates
+make update                                      # Rebuild, re-sign, refresh extensions & relaunch live
 make app && open "build/PowerA MacAdapter.app"   # Try manually without installing LaunchAgent
 ./scripts/uninstall-launchagent.sh               # Remove LaunchAgent and installed app
 tail -f ~/Library/Logs/powera-mac-adapter.log    # Inspect LaunchAgent logs
 ```
+
+> **Effortless updates:** run `make cert` once to create a free local Code Signing certificate (`PowerA MacAdapter Local`) in your Keychain. After that, `make update` rebuilds, signs with your certificate, refreshes browser extensions, and relaunches the app automatically without unplugging USB or re-granting Accessibility. Without a local certificate, ad-hoc upgrades automatically clear stale macOS Accessibility entries (`tccutil reset Accessibility com.powera.macadapter`).
 
 ## Supported Hardware
 
@@ -101,6 +110,8 @@ No Homebrew, `libusb`, or external packages—only native macOS frameworks (`IOK
 
 ```bash
 make                # Builds usb_probe, powera_bridge, powera_keys, and PowerA MacAdapter.app
+make extensions     # Builds build/extension-chromium/ and build/extension-firefox/
+make dist           # Packages macOS .zip/.dmg, Chromium .zip, Firefox .xpi, and SHA256SUMS.txt
 make test           # Runs unit tests and validates profiles/*.json
 make app            # Builds only build/PowerA MacAdapter.app
 make powera_bridge  # Builds only build/powera_bridge
@@ -194,13 +205,17 @@ PowerA USB (0x20d6:0x200a) -> launchd triggers PowerA MacAdapter.app
 
 | Path | Description |
 | --- | --- |
+| `extension/i18n.js` | Bilingual EN/ES translation dictionary and locale detection for the extension. |
+| `extension/manifest.firefox.json` | Firefox MV3 manifest (`background.scripts` event page, Gecko settings). |
+| `extension/_locales/{en,es}/messages.json` | Browser store/toolbar metadata localization (English default + Spanish). |
 | `extension/webusb-gip.js` | WebUSB GIP driver in the Service Worker (`0x20`/`0x07`, deadzone, Y-axis invert, rumble, *hot-plug*). |
 | `extension/pair.{html,js}` | Dedicated tab for `navigator.usb.requestDevice()` authorization and device reset. |
-| `extension/background.js` | MV3 Service Worker managing mode (`webusb` default / `websocket`), persistence, and badge. |
+| `extension/background.js` | MV3 background script (Auto / WebUSB / Bridge WebSocket, Firefox + Chromium compatibility). |
 | `extension/content-relay.js` | `ISOLATED` content script relaying gamepad state and rumble. |
 | `extension/content-inject.js` | `MAIN` content script wrapping `navigator.getGamepads()` as standard W3C `Xbox Wireless Controller`. |
-| `extension/popup.{html,css,js}` | Popup UI (mode switcher, live monitor, deadzone, Share→Guide, rumble test). |
-| `src/powera_menubar.m` | Native macOS menu bar app (`PowerA MacAdapter.app`) with auto-switch, profile selector, and `--exit-on-disconnect`. |
+| `extension/popup.{html,css,js}` | Popup UI (Auto/WebUSB/Bridge switcher, EN/ES toggle, live monitor, deadzone, Share→Guide, rumble test). |
+| `src/tester_window.{h,m}` | Native macOS paintable Controller Tester window (60 Hz silhouette, stick trails, rumble). |
+| `src/powera_menubar.m` | Native macOS menu bar app (`PowerA MacAdapter.app`) with auto-switch, EN/ES menu, profile selector, and `--exit-on-disconnect`. |
 | `src/powera_bridge.c` | Unified CLI bridge (WebSocket + optional `CGEvent` auto-switch). |
 | `src/powera_keys.c` | Standalone CLI keyboard/mouse/scroll mapper (`CGEvent`). |
 | `src/gip_usb.{h,c}` | Reusable IOKit GIP USB reader with *hot-plug* reconnection and smooth deadzone. |
@@ -208,10 +223,14 @@ PowerA USB (0x20d6:0x200a) -> launchd triggers PowerA MacAdapter.app
 | `src/ws_server.{h,c}` | Lightweight RFC 6455 WebSocket server on `127.0.0.1` (up to 8 clients). |
 | `src/keymap_profile.{h,c}` | Zero-dependency JSON profile parser and macOS ANSI keycode/combo table. |
 | `src/cg_mapper.{h,c}` | Mapping engine (refcounting, hysteresis, sub-pixel curves) and `CGEvent` emitter. |
-| `src/macos_focus.{h,m}` | Frontmost macOS app detector (`NSWorkspace`) for browser ↔ native switching. |
-| `resources/Info.plist` | macOS bundle metadata (`LSUIElement=true`, no Dock icon). |
-| `scripts/install-launchagent.sh` | Builds, installs, and registers the `launchd` USB matching agent (`0x20d6:0x200a`). |
+| `src/macos_focus.{h,m}` | Frontmost macOS app detector (`NSWorkspace`) for Chromium/Firefox ↔ native switching. |
+| `resources/Info.plist` | macOS bundle metadata (`LSUIElement=true`, `en`/`es` localizations, v0.4.0). |
+| `scripts/build-extensions.sh` | Builds `build/extension-chromium/` and `build/extension-firefox/` from shared source. |
+| `scripts/package-release.sh` | Builds universal/native release archives (`.zip`, `.dmg`, `.xpi`, `SHA256SUMS.txt`). |
+| `scripts/setup-local-cert.sh` | One-time helper creating a local Code Signing certificate so Accessibility persists across updates. |
+| `scripts/install-launchagent.sh` | Builds (or uses `--prebuilt`), installs to `~/Applications/`, signs, registers `launchd`, and relaunches live. |
 | `scripts/uninstall-launchagent.sh` | Unloads and removes the `launchd` agent and installed app. |
+| `.github/workflows/{ci,release}.yml` | GitHub Actions CI build/test and tagged universal release publisher. |
 | `profiles/*.json` | Ready-to-use JSON profiles (`desktop-media`, `fps-wasd`, `platformer-arrows`). |
 | `tools/usb_probe.c` | USB diagnostic CLI (`--list` and `--monitor`). |
 | `tools/gip_report.{h,c}` | GIP decoder, deduplication, and Markdown report generator. |

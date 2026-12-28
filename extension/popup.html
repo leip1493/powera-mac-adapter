@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,31 +13,40 @@
       <img src="icons/icon48.png" alt="" width="24" height="24" class="brand-icon">
       <div>
         <h1>PowerA MacAdapter</h1>
-        <p id="header-subtitle" class="subtitle">WebUSB directo sin servidor</p>
+        <p id="header-subtitle" class="subtitle">Auto → Bridge WebSocket</p>
       </div>
     </div>
-    <span id="overall-badge" class="badge badge-off" aria-live="off">
-      <span class="badge-dot" aria-hidden="true"></span>
-      <span id="overall-badge-text">OFF</span>
-    </span>
+    <div class="header-actions">
+      <button
+        id="lang-toggle"
+        type="button"
+        class="lang-btn"
+        data-i18n-title="langToggleTitle"
+        data-i18n-aria-label="langToggleAria"
+      >EN</button>
+      <span id="overall-badge" class="badge badge-off" aria-live="off">
+        <span class="badge-dot" aria-hidden="true"></span>
+        <span id="overall-badge-text">OFF</span>
+      </span>
+    </div>
   </header>
 
   <main class="app-main">
     <section class="card status-card" aria-labelledby="status-heading">
-      <h2 id="status-heading" class="section-title">Estado de conexión</h2>
+      <h2 id="status-heading" class="section-title" data-i18n="statusHeading">Connection status</h2>
       <dl class="status-list">
         <div class="status-item">
-          <dt id="transport-label">Transporte (<code>WebUSB</code>)</dt>
+          <dt id="transport-label">Transport (<code>WebUSB</code>)</dt>
           <dd id="bridge-status" class="status-pill status-off">
             <span class="status-dot" aria-hidden="true"></span>
-            <span id="bridge-status-text">Sin autorizar</span>
+            <span id="bridge-status-text">Not authorized</span>
           </dd>
         </div>
         <div class="status-item">
-          <dt>Control PowerA</dt>
+          <dt data-i18n="controllerLabel">PowerA Controller</dt>
           <dd id="controller-status" class="status-pill status-off">
             <span class="status-dot" aria-hidden="true"></span>
-            <span id="controller-status-text">Sin detectar</span>
+            <span id="controller-status-text">Not detected</span>
           </dd>
         </div>
       </dl>
@@ -46,12 +55,12 @@
     </section>
 
     <section class="card controls-card" aria-labelledby="controls-heading">
-      <h2 id="controls-heading" class="section-title">Configuración</h2>
+      <h2 id="controls-heading" class="section-title" data-i18n="controlsHeading">Settings</h2>
 
       <label class="switch-row" for="enabled-switch">
         <span class="switch-copy">
-          <span class="switch-title">Adaptador activo</span>
-          <span class="switch-desc">Inyectar mando Xbox estándar en las pestañas</span>
+          <span class="switch-title" data-i18n="adapterEnabledTitle">Adapter enabled</span>
+          <span class="switch-desc" data-i18n="adapterEnabledDesc">Inject standard Xbox controller into tabs</span>
         </span>
         <input
           id="enabled-switch"
@@ -64,32 +73,37 @@
       </label>
 
       <fieldset class="mode-fieldset">
-        <legend class="field-label">Modo de conexión</legend>
-        <div class="mode-segmented" role="radiogroup" aria-label="Modo de conexión">
+        <legend class="field-label" data-i18n="modeLegend">Connection mode</legend>
+        <div id="mode-segmented" class="mode-segmented" role="radiogroup" data-i18n-aria-label="modeLegend">
           <label class="mode-option">
-            <input type="radio" name="mode" value="webusb" checked>
-            <span>USB directo (sin server)</span>
+            <input type="radio" name="mode" value="auto" checked>
+            <span data-i18n="modeAuto">Auto</span>
+          </label>
+          <label id="mode-webusb-option" class="mode-option">
+            <input type="radio" name="mode" value="webusb">
+            <span data-i18n="modeWebUsb">WebUSB</span>
           </label>
           <label class="mode-option">
             <input type="radio" name="mode" value="websocket">
-            <span>Bridge WebSocket</span>
+            <span data-i18n="modeBridge">Bridge</span>
           </label>
         </div>
+        <p id="auto-hint" class="field-hint" hidden></p>
       </fieldset>
 
       <div id="webusb-panel" class="sub-panel">
         <div class="action-row">
-          <button id="authorize-btn" type="button" class="btn btn-primary btn-flex">
-            Autorizar control USB
+          <button id="authorize-btn" type="button" class="btn btn-primary btn-flex" data-i18n="authorizeBtn">
+            Authorize USB controller
           </button>
-          <button id="reconnect-btn" type="button" class="btn btn-secondary">
-            Reconectar
+          <button id="reconnect-btn" type="button" class="btn btn-secondary" data-i18n="reconnectBtn">
+            Reconnect
           </button>
         </div>
 
         <div class="slider-row">
           <div class="slider-header">
-            <label for="deadzone-input" class="field-label">Zona muerta (sticks)</label>
+            <label for="deadzone-input" class="field-label" data-i18n="deadzoneLabel">Deadzone (sticks)</label>
             <span id="deadzone-val" class="coords">10%</span>
           </div>
           <input
@@ -105,8 +119,8 @@
 
         <label class="switch-row switch-row-compact" for="share-guide-switch">
           <span class="switch-copy">
-            <span class="switch-title">Share como botón Guide</span>
-            <span class="switch-desc">Mapea Share también al botón Xbox central</span>
+            <span class="switch-title" data-i18n="shareGuideTitle">Share as Guide button</span>
+            <span class="switch-desc" data-i18n="shareGuideDesc">Also maps Share to the center Xbox button</span>
           </span>
           <input
             id="share-guide-switch"
@@ -119,13 +133,13 @@
         </label>
 
         <p class="field-hint">
-          Sin servidor local. Si tenías <code>powera_bridge</code> abierto, ciérralo con <code>Ctrl+C</code>.
+          <span data-i18n="webusbHintPrefix">No local server needed. If you run </span><code>powera_bridge</code><span data-i18n="webusbHintMid"> or the Menu Bar App, switch to </span><strong data-i18n="webusbHintOr">Auto</strong><span data-i18n="webusbHintEnd"> or Bridge mode.</span>
         </p>
       </div>
 
       <form id="port-form" class="port-form" novalidate hidden>
-        <label for="port-input" class="field-label">Puerto WebSocket</label>
-        <p id="port-hint" class="field-hint">Puerto local de powera_bridge (1024–65535, por defecto 19876).</p>
+        <label for="port-input" class="field-label" data-i18n="portLabel">WebSocket port</label>
+        <p id="port-hint" class="field-hint" data-i18n="portHint">Local port of PowerA MacAdapter / powera_bridge (1024–65535, default 19876).</p>
         <div class="port-input-row">
           <input
             id="port-input"
@@ -141,17 +155,18 @@
             aria-invalid="false"
             data-error="port-error"
           >
-          <button type="submit" class="btn btn-secondary">Guardar</button>
+          <button type="submit" class="btn btn-secondary" data-i18n="saveBtn">Save</button>
+          <button id="bridge-reconnect-btn" type="button" class="btn btn-secondary" data-i18n="reconnectBtn">Reconnect</button>
         </div>
         <p id="port-error" class="error-msg" hidden>
           <span role="img" aria-label="Error">!</span>
-          Ingresa un puerto válido entre 1024 y 65535.
+          <span data-i18n="portError">Enter a valid port between 1024 and 65535.</span>
         </p>
       </form>
     </section>
 
     <section class="card monitor-card" aria-labelledby="monitor-heading">
-      <h2 id="monitor-heading" class="section-title">Monitor en vivo</h2>
+      <h2 id="monitor-heading" class="section-title" data-i18n="monitorHeading">Live monitor</h2>
 
       <div class="sticks-grid">
         <div class="stick-box">
@@ -161,7 +176,7 @@
             <span id="ls-dot" class="stick-dot"></span>
           </div>
           <div class="stick-meta">
-            <span class="stick-name">Stick izq. (LS)</span>
+            <span class="stick-name" data-i18n="leftStick">Left stick (LS)</span>
             <span id="ls-coords" class="coords">X +0.00 · Y +0.00</span>
           </div>
         </div>
@@ -173,7 +188,7 @@
             <span id="rs-dot" class="stick-dot"></span>
           </div>
           <div class="stick-meta">
-            <span class="stick-name">Stick der. (RS)</span>
+            <span class="stick-name" data-i18n="rightStick">Right stick (RS)</span>
             <span id="rs-coords" class="coords">X +0.00 · Y +0.00</span>
           </div>
         </div>
@@ -182,7 +197,7 @@
       <div class="triggers-grid">
         <div class="trigger-row">
           <div class="trigger-label-row">
-            <span>Gatillo LT</span>
+            <span data-i18n="triggerLT">LT Trigger</span>
             <span id="lt-val" class="coords">0%</span>
           </div>
           <div class="meter-track" aria-hidden="true">
@@ -191,7 +206,7 @@
         </div>
         <div class="trigger-row">
           <div class="trigger-label-row">
-            <span>Gatillo RT</span>
+            <span data-i18n="triggerRT">RT Trigger</span>
             <span id="rt-val" class="coords">0%</span>
           </div>
           <div class="meter-track" aria-hidden="true">
@@ -201,21 +216,22 @@
       </div>
 
       <div class="buttons-area">
-        <span class="buttons-label">Botones activos</span>
+        <span class="buttons-label" data-i18n="activeButtons">Active buttons</span>
         <div id="active-buttons" class="button-chips">
-          <span class="chip chip-muted">Ninguno</span>
+          <span class="chip chip-muted" data-i18n="none">None</span>
         </div>
       </div>
     </section>
   </main>
 
   <footer class="app-footer">
-    <button id="rumble-btn" type="button" class="btn btn-primary" disabled>
-      Probar vibración
+    <button id="rumble-btn" type="button" class="btn btn-primary" disabled data-i18n="rumbleBtn">
+      Test rumble
     </button>
     <p id="feedback-msg" class="feedback-msg" role="status" aria-live="polite"></p>
   </footer>
 
+  <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build binaries, app bundle, and extensions
+        run: make clean && make && make extensions
+
+      - name: Run unit tests and validate profiles
+        run: make test
+
+      - name: Verify app bundle signature and Info.plist
+        run: |
+          plutil -lint resources/Info.plist
+          codesign --verify --deep --strict "build/PowerA MacAdapter.app"
+
+      - name: Lint shell scripts
+        run: |
+          bash -n scripts/install-launchagent.sh scripts/uninstall-launchagent.sh scripts/setup-local-cert.sh scripts/build-extensions.sh scripts/package-release.sh
+
+      - name: Validate manifests, locales, and JS syntax
+        run: |
+          python3 -m json.tool extension/manifest.json >/dev/null
+          python3 -m json.tool extension/manifest.firefox.json >/dev/null
+          python3 -m json.tool extension/_locales/en/messages.json >/dev/null
+          python3 -m json.tool extension/_locales/es/messages.json >/dev/null
+          python3 -m json.tool build/extension-chromium/manifest.json >/dev/null
+          python3 -m json.tool build/extension-firefox/manifest.json >/dev/null
+          for f in extension/*.js build/extension-firefox/*.js; do
+            node --check "$f"
+          done
+
+      - name: Verify release packaging (without DMG)
+        run: |
+          ./scripts/package-release.sh --skip-dmg
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)

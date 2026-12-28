@@ -250,7 +250,7 @@ static void print_usage(const char *prog) {
     printf("Opciones apps nativas (un solo dueno USB):\n");
     printf("  --keys-profile <ruta>    Activa mapeo CGEvent con perfil JSON (implica --keys-mode auto).\n");
     printf("  --keys-mode <auto|always|off>\n");
-    printf("                           auto: pausa CGEvent en navegador con WebSocket conectado.\n");
+    printf("                           auto: pausa CGEvent en navegador (Chromium/Firefox) con WebSocket conectado.\n");
     printf("                           always: emite CGEvent siempre en paralelo al WebSocket.\n");
     printf("                           off: solo WebSocket (por defecto sin --keys-profile).\n");
     printf("  --keys-sensitivity <n>   Sobrescribe sensibilidad de sticks mouse/scroll (0.1..200).\n");
@@ -546,7 +546,7 @@ int main(int argc, char **argv) {
                 (void)macos_focus_get_frontmost(
                     front_bundle, sizeof(front_bundle), front_app, sizeof(front_app)
                 );
-                frontmost_is_browser = macos_is_chromium_browser(front_bundle, front_app);
+                frontmost_is_browser = macos_is_supported_browser(front_bundle, front_app);
                 last_focus_poll_ms = now;
             }
 

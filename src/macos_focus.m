@@ -86,6 +86,48 @@ bool macos_is_chromium_browser(const char *bundle_id, const char *app_name) {
     return false;
 }
 
+bool macos_is_firefox_browser(const char *bundle_id, const char *app_name) {
+    if (bundle_id && bundle_id[0] != '\0') {
+        static const char *const k_firefox_prefixes[] = {
+            "org.mozilla.firefox",
+            "org.mozilla.firefoxdeveloperedition",
+            "org.mozilla.nightly",
+            "org.mozilla.librewolf",
+            "app.zen-browser.zen",
+            "net.waterfox.waterfox",
+            NULL
+        };
+        for (int i = 0; k_firefox_prefixes[i] != NULL; i++) {
+            if (starts_with_ci(bundle_id, k_firefox_prefixes[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (app_name && app_name[0] != '\0') {
+        static const char *const k_firefox_names[] = {
+            "Firefox",
+            "LibreWolf",
+            "Zen Browser",
+            "Waterfox",
+            NULL
+        };
+        for (int i = 0; k_firefox_names[i] != NULL; i++) {
+            if (strcasestr(app_name, k_firefox_names[i]) != NULL) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+bool macos_is_supported_browser(const char *bundle_id, const char *app_name) {
+    return macos_is_chromium_browser(bundle_id, app_name) ||
+           macos_is_firefox_browser(bundle_id, app_name);
+}
+
 bool bridge_should_run_keys(bridge_keys_mode_t mode, int ws_clients, bool frontmost_is_browser) {
     switch (mode) {
         case KEYS_MODE_OFF:

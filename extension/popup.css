@@ -107,6 +107,31 @@
     gap: 10px;
   }
 
+  .header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .lang-btn {
+    min-inline-size: 32px;
+    min-block-size: 22px;
+    padding-inline: 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    cursor: pointer;
+  }
+
+  .lang-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
   .brand {
     display: flex;
     align-items: center;
@@ -313,12 +338,16 @@
 
   .mode-segmented {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
     padding: 3px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
     background-color: var(--bg-input);
+  }
+
+  .mode-segmented.two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .mode-option {

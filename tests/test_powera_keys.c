@@ -326,11 +326,30 @@ static void test_focus_detection_and_auto_switch(void) {
     assert(macos_is_chromium_browser("company.thebrowser.Browser", "Arc"));
     assert(macos_is_chromium_browser("", "Google Chrome"));
 
-    /* Native apps / non-Chromium -> false */
+    /* Firefox browsers -> true */
+    assert(macos_is_firefox_browser("org.mozilla.firefox", "Firefox"));
+    assert(macos_is_firefox_browser("org.mozilla.firefoxdeveloperedition", "Firefox Developer Edition"));
+    assert(macos_is_firefox_browser("app.zen-browser.zen", "Zen Browser"));
+    assert(macos_is_firefox_browser("", "Firefox"));
+    assert(macos_is_supported_browser("org.mozilla.firefox", "Firefox"));
+    assert(macos_is_supported_browser("org.mozilla.firefoxdeveloperedition", "Firefox Developer Edition"));
+    assert(macos_is_supported_browser("app.zen-browser.zen", "Zen Browser"));
+    assert(macos_is_supported_browser("", "Firefox"));
+    assert(macos_is_supported_browser("com.microsoft.edgemac", "Microsoft Edge"));
+
+    /* Native apps / unsupported browsers -> false */
     assert(!macos_is_chromium_browser("com.apple.Safari", "Safari"));
     assert(!macos_is_chromium_browser("com.apple.finder", "Finder"));
     assert(!macos_is_chromium_browser("com.valvesoftware.steam", "Steam"));
     assert(!macos_is_chromium_browser("com.apple.Terminal", "Terminal"));
+    assert(!macos_is_firefox_browser("com.apple.Safari", "Safari"));
+    assert(!macos_is_firefox_browser("com.apple.finder", "Finder"));
+    assert(!macos_is_firefox_browser("com.valvesoftware.steam", "Steam"));
+    assert(!macos_is_firefox_browser("com.apple.Terminal", "Terminal"));
+    assert(!macos_is_supported_browser("com.apple.Safari", "Safari"));
+    assert(!macos_is_supported_browser("com.apple.finder", "Finder"));
+    assert(!macos_is_supported_browser("com.valvesoftware.steam", "Steam"));
+    assert(!macos_is_supported_browser("com.apple.Terminal", "Terminal"));
 
     /* Policy matrix */
     assert(!bridge_should_run_keys(KEYS_MODE_OFF, 0, false));

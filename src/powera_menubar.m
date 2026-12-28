@@ -3,6 +3,7 @@
 #import "gip_usb.h"
 #import "keymap_profile.h"
 #import "macos_focus.h"
+#import "tester_window.h"
 #import "ws_server.h"
 
 #import <AppKit/AppKit.h>
@@ -32,6 +33,18 @@
 #define PREF_AUTO_SWITCH_KEY    @"auto_switch"
 #define PREF_SHARE_GUIDE_KEY    @"share_as_guide"
 #define PREF_EXIT_DISCONN_KEY   @"exit_on_disconnect"
+#define PREF_LANGUAGE_KEY       @"ui_language"
+
+static BOOL powera_resolve_is_spanish(NSString *pref) {
+    if ([pref isEqualToString:@"es"]) return YES;
+    if ([pref isEqualToString:@"en"]) return NO;
+    NSString *first = [[NSLocale preferredLanguages] firstObject];
+    return first && [[first lowercaseString] hasPrefix:@"es"];
+}
+
+static NSString *powera_loc(BOOL isEs, NSString *en, NSString *es) {
+    return isEs ? es : en;
+}
 
 static int64_t monotonic_ms(void) {
     struct timespec ts;
@@ -93,6 +106,7 @@ typedef struct {
     uint16_t pid;
     int ws_clients;
     bool keys_active;
+    bool tester_open;
 
     ws_server_t *ws;
     gip_usb_t *usb;
@@ -283,6 +297,7 @@ static void *worker_thread_main(void *arg) {
         bool profile_enabled = sh->profile_enabled;
         bridge_keys_mode_t keys_mode = sh->keys_mode;
         bool front_is_browser = sh->front_is_browser;
+        bool tester_open = sh->tester_open;
         bool exit_on_disc = sh->exit_on_disconnect;
         bool launchd_mode = sh->launchd_mode;
         gip_gamepad_state_t snap = sh->usb_state;
@@ -316,7 +331,7 @@ static void *worker_thread_main(void *arg) {
             last_broadcast_ms = now;
         }
 
-        bool want_keys = profile_enabled && mapper_ready &&
+        bool want_keys = !tester_open && profile_enabled && mapper_ready &&
                          bridge_should_run_keys(keys_mode, ws_clients, front_is_browser);
         if (want_keys != keys_active) {
             if (!want_keys && keys_active && mapper_ready) {
@@ -380,9 +395,11 @@ static void *worker_thread_main(void *arg) {
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSMenu *menu;
 @property (nonatomic, strong) NSTimer *tooltipTimer;
+@property (nonatomic, strong) PowerATesterWindowController *testerController;
 @property (nonatomic, strong) dispatch_source_t sigIntSource;
 @property (nonatomic, strong) dispatch_source_t sigTermSource;
 @property (nonatomic, copy) NSString *selectedProfile;
+@property (nonatomic, copy) NSString *languagePref;
 @property (nonatomic, assign) BOOL autoSwitch;
 @property (nonatomic, assign) BOOL shareAsGuide;
 @property (nonatomic, assign) BOOL exitOnDisconnect;
@@ -473,7 +490,7 @@ static void *worker_thread_main(void *arg) {
     }
     const char *bid = app.bundleIdentifier ? app.bundleIdentifier.UTF8String : "";
     const char *name = app.localizedName ? app.localizedName.UTF8String : "";
-    bool isBrowser = macos_is_chromium_browser(bid, name);
+    bool isBrowser = macos_is_supported_browser(bid, name);
 
     pthread_mutex_lock(&self.shared->lock);
     self.shared->front_is_browser = isBrowser;
@@ -490,6 +507,7 @@ static void *worker_thread_main(void *arg) {
     bool connected = false;
     bool keysActive = false;
     bool profileEnabled = false;
+    bool testerOpen = false;
     char devName[256] = "";
     char profName[64] = "";
 
@@ -497,17 +515,31 @@ static void *worker_thread_main(void *arg) {
     connected = self.shared->connected;
     keysActive = self.shared->keys_active;
     profileEnabled = self.shared->profile_enabled;
+    testerOpen = self.shared->tester_open;
     snprintf(devName, sizeof(devName), "%s", self.shared->device_name);
     snprintf(profName, sizeof(profName), "%s", self.shared->profile_display_name);
     pthread_mutex_unlock(&self.shared->lock);
 
-    NSString *modeLabel = !profileEnabled
-        ? @"Solo WebSocket"
-        : (keysActive ? [NSString stringWithFormat:@"Teclado/Raton (%s)", profName]
-                      : @"Navegador (WebSocket)");
+    BOOL isEs = powera_resolve_is_spanish(self.languagePref);
+    NSString *modeLabel = testerOpen
+        ? powera_loc(isEs, @"Visual Tester (keys paused)", @"Probador visual (teclas pausadas)")
+        : (!profileEnabled
+            ? powera_loc(isEs, @"WebSocket only", @"Solo WebSocket")
+            : (keysActive
+                ? [NSString stringWithFormat:powera_loc(isEs, @"Keyboard/Mouse (%s)", @"Teclado/Raton (%s)"), profName]
+                : powera_loc(isEs, @"Browser (WebSocket)", @"Navegador (WebSocket)")));
     NSString *tip = connected
         ? [NSString stringWithFormat:@"PowerA MacAdapter — %s\n%@", devName, modeLabel]
-        : [NSString stringWithFormat:@"PowerA MacAdapter — Esperando control...\n%@", modeLabel];
+        : [NSString stringWithFormat:powera_loc(isEs,
+                                                @"PowerA MacAdapter — Waiting for controller...\n%@",
+                                                @"PowerA MacAdapter — Esperando control...\n%@"),
+                                     modeLabel];
+    if (profileEnabled && !cg_is_accessibility_trusted(false)) {
+        tip = [tip stringByAppendingString:
+               powera_loc(isEs,
+                          @"\n⚠️ Accessibility permission required",
+                          @"\n⚠️ Falta permiso de Accesibilidad")];
+    }
     self.statusItem.button.toolTip = tip;
 }
 
@@ -546,9 +578,16 @@ static void *worker_thread_main(void *arg) {
         PREF_PROFILE_KEY: @"desktop-media.json",
         PREF_AUTO_SWITCH_KEY: @YES,
         PREF_SHARE_GUIDE_KEY: @YES,
-        PREF_EXIT_DISCONN_KEY: @NO
+        PREF_EXIT_DISCONN_KEY: @NO,
+        PREF_LANGUAGE_KEY: @"auto"
     };
     [defaults registerDefaults:regDefaults];
+
+    NSString *langPref = [defaults stringForKey:PREF_LANGUAGE_KEY];
+    if (![langPref isEqualToString:@"en"] && ![langPref isEqualToString:@"es"]) {
+        langPref = @"auto";
+    }
+    self.languagePref = langPref;
 
     NSString *initialProfile = _opts.profile_override
         ? [NSString stringWithUTF8String:_opts.profile_override]
@@ -603,6 +642,38 @@ static void *worker_thread_main(void *arg) {
 
     [self setupSignalHandlers];
 
+    __weak typeof(self) weakSelf = self;
+    self.testerController = [[PowerATesterWindowController alloc]
+        initWithStateReader:^(gip_gamepad_state_t *outState) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || !outState) return;
+            pthread_mutex_lock(&strongSelf.shared->lock);
+            *outState = strongSelf.shared->usb_state;
+            pthread_mutex_unlock(&strongSelf.shared->lock);
+        }
+        rumbleSender:^(uint8_t left, uint8_t right, uint8_t duration10ms) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            pthread_mutex_lock(&strongSelf.shared->lock);
+            gip_usb_t *usb = strongSelf.shared->usb;
+            pthread_mutex_unlock(&strongSelf.shared->lock);
+            if (usb) {
+                gip_usb_request_rumble(usb, left, right, duration10ms);
+            }
+        }
+        onVisibilityChange:^(BOOL isOpen) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            pthread_mutex_lock(&strongSelf.shared->lock);
+            strongSelf.shared->tester_open = isOpen ? true : false;
+            ws_server_t *ws = strongSelf.shared->ws;
+            pthread_mutex_unlock(&strongSelf.shared->lock);
+            if (ws) {
+                ws_server_wake(ws);
+            }
+            [strongSelf updateStatusTooltip];
+        }];
+
     if (pthread_create(&_workerThread, NULL, worker_thread_main, self.shared) == 0) {
         self.workerStarted = YES;
     } else {
@@ -617,6 +688,7 @@ static void *worker_thread_main(void *arg) {
     bool connected = false;
     bool profileEnabled = false;
     bool keysActive = false;
+    bool testerOpen = false;
     int wsClients = 0;
     uint16_t vid = 0, pid = 0;
     char devName[256] = "";
@@ -626,6 +698,7 @@ static void *worker_thread_main(void *arg) {
     connected = self.shared->connected;
     profileEnabled = self.shared->profile_enabled;
     keysActive = self.shared->keys_active;
+    testerOpen = self.shared->tester_open;
     wsClients = self.shared->ws_clients;
     vid = self.shared->vid;
     pid = self.shared->pid;
@@ -633,9 +706,12 @@ static void *worker_thread_main(void *arg) {
     snprintf(profName, sizeof(profName), "%s", self.shared->profile_display_name);
     pthread_mutex_unlock(&self.shared->lock);
 
+    BOOL isEs = powera_resolve_is_spanish(self.languagePref);
+
     NSString *title = connected
-        ? @"PowerA MacAdapter — Conectado"
-        : @"PowerA MacAdapter — Esperando control...";
+        ? powera_loc(isEs, @"PowerA MacAdapter — Connected", @"PowerA MacAdapter — Conectado")
+        : powera_loc(isEs, @"PowerA MacAdapter — Waiting for controller...",
+                     @"PowerA MacAdapter — Esperando control...");
     NSMenuItem *header = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
     header.enabled = NO;
     [menu addItem:header];
@@ -647,16 +723,28 @@ static void *worker_thread_main(void *arg) {
         [menu addItem:devItem];
     }
 
-    NSString *modeTitle = !profileEnabled
-        ? @"Modo activo: Solo WebSocket"
-        : (keysActive ? [NSString stringWithFormat:@"Modo activo: App nativa (%s)", profName]
-                      : @"Modo activo: Navegador (WebSocket)");
+    NSString *modeTitle = testerOpen
+        ? powera_loc(isEs,
+                     @"Active mode: Visual Tester (keys paused)",
+                     @"Modo activo: Probador visual (teclas pausadas)")
+        : (!profileEnabled
+            ? powera_loc(isEs, @"Active mode: WebSocket only", @"Modo activo: Solo WebSocket")
+            : (keysActive
+                ? [NSString stringWithFormat:powera_loc(isEs,
+                                                        @"Active mode: Native app (%s)",
+                                                        @"Modo activo: App nativa (%s)"),
+                                             profName]
+                : powera_loc(isEs, @"Active mode: Browser (WebSocket)",
+                             @"Modo activo: Navegador (WebSocket)")));
     NSMenuItem *modeItem = [[NSMenuItem alloc] initWithTitle:modeTitle action:nil keyEquivalent:@""];
     modeItem.enabled = NO;
     [menu addItem:modeItem];
 
-    NSString *wsTitle = [NSString stringWithFormat:@"WebSocket: ws://127.0.0.1:%u (%d cliente%@)",
-                         _opts.port, wsClients, wsClients == 1 ? @"" : @"s"];
+    NSString *clientWord = isEs
+        ? (wsClients == 1 ? @"cliente" : @"clientes")
+        : (wsClients == 1 ? @"client" : @"clients");
+    NSString *wsTitle = [NSString stringWithFormat:@"WebSocket: ws://127.0.0.1:%u (%d %@)",
+                         _opts.port, wsClients, clientWord];
     NSMenuItem *wsItem = [[NSMenuItem alloc] initWithTitle:wsTitle action:nil keyEquivalent:@""];
     wsItem.enabled = NO;
     [menu addItem:wsItem];
@@ -664,14 +752,19 @@ static void *worker_thread_main(void *arg) {
     [menu addItem:[NSMenuItem separatorItem]];
 
     if (cg_is_accessibility_trusted(false)) {
-        NSMenuItem *axOk = [[NSMenuItem alloc] initWithTitle:@"✓ Accesibilidad: Autorizada"
-                                                      action:nil
-                                               keyEquivalent:@""];
+        NSMenuItem *axOk = [[NSMenuItem alloc]
+                            initWithTitle:powera_loc(isEs,
+                                                     @"✓ Accessibility: Granted",
+                                                     @"✓ Accesibilidad: Autorizada")
+                                   action:nil
+                            keyEquivalent:@""];
         axOk.enabled = NO;
         [menu addItem:axOk];
     } else {
         NSMenuItem *axWarn = [[NSMenuItem alloc]
-                              initWithTitle:@"⚠️ Accesibilidad requerida — Abrir Ajustes..."
+                              initWithTitle:powera_loc(isEs,
+                                                       @"⚠️ Accessibility required — Open Settings...",
+                                                       @"⚠️ Accesibilidad requerida — Abrir Ajustes...")
                                      action:@selector(openAccessibilitySettings:)
                               keyEquivalent:@""];
         axWarn.target = self;
@@ -680,9 +773,23 @@ static void *worker_thread_main(void *arg) {
 
     [menu addItem:[NSMenuItem separatorItem]];
 
-    NSMenuItem *profHeader = [[NSMenuItem alloc] initWithTitle:@"Perfil teclado/ratón"
-                                                        action:nil
-                                                 keyEquivalent:@""];
+    NSMenuItem *testerItem = [[NSMenuItem alloc]
+                              initWithTitle:powera_loc(isEs,
+                                                       @"Controller Tester...",
+                                                       @"Probador visual del control...")
+                                     action:@selector(openControllerTester:)
+                              keyEquivalent:@"t"];
+    testerItem.target = self;
+    [menu addItem:testerItem];
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    NSMenuItem *profHeader = [[NSMenuItem alloc]
+                              initWithTitle:powera_loc(isEs,
+                                                       @"Keyboard/Mouse Profile",
+                                                       @"Perfil teclado/ratón")
+                                     action:nil
+                              keyEquivalent:@""];
     profHeader.enabled = NO;
     [menu addItem:profHeader];
 
@@ -690,7 +797,10 @@ static void *worker_thread_main(void *arg) {
         @{@"label": @"Desktop & Media", @"key": @"desktop-media.json"},
         @{@"label": @"FPS WASD", @"key": @"fps-wasd.json"},
         @{@"label": @"Platformer Arrows", @"key": @"platformer-arrows.json"},
-        @{@"label": @"Solo WebSocket (sin teclado/ratón)", @"key": @"none"}
+        @{@"label": powera_loc(isEs,
+                               @"WebSocket only (no keyboard/mouse)",
+                               @"Solo WebSocket (sin teclado/ratón)"),
+          @"key": @"none"}
     ];
 
     for (NSDictionary<NSString *, NSString *> *entry in profiles) {
@@ -709,32 +819,66 @@ static void *worker_thread_main(void *arg) {
     [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenuItem *autoItem = [[NSMenuItem alloc]
-                            initWithTitle:@"Cambio automático (Navegador ↔ macOS)"
+                            initWithTitle:powera_loc(isEs,
+                                                     @"Auto-switch (Browser ↔ macOS)",
+                                                     @"Cambio automático (Navegador ↔ macOS)")
                                    action:@selector(toggleAutoSwitch:)
                             keyEquivalent:@""];
     autoItem.target = self;
     autoItem.state = self.autoSwitch ? NSControlStateValueOn : NSControlStateValueOff;
     [menu addItem:autoItem];
 
-    NSMenuItem *shareItem = [[NSMenuItem alloc] initWithTitle:@"Share como botón Guide"
-                                                       action:@selector(toggleShareAsGuide:)
-                                                keyEquivalent:@""];
+    NSMenuItem *shareItem = [[NSMenuItem alloc]
+                             initWithTitle:powera_loc(isEs,
+                                                      @"Share as Guide button",
+                                                      @"Share como botón Guide")
+                                    action:@selector(toggleShareAsGuide:)
+                             keyEquivalent:@""];
     shareItem.target = self;
     shareItem.state = self.shareAsGuide ? NSControlStateValueOn : NSControlStateValueOff;
     [menu addItem:shareItem];
 
-    NSMenuItem *exitItem = [[NSMenuItem alloc] initWithTitle:@"Salir al desconectar USB"
-                                                      action:@selector(toggleExitOnDisconnect:)
-                                               keyEquivalent:@""];
+    NSMenuItem *exitItem = [[NSMenuItem alloc]
+                            initWithTitle:powera_loc(isEs,
+                                                     @"Quit when USB disconnects",
+                                                     @"Salir al desconectar USB")
+                                   action:@selector(toggleExitOnDisconnect:)
+                            keyEquivalent:@""];
     exitItem.target = self;
     exitItem.state = self.exitOnDisconnect ? NSControlStateValueOn : NSControlStateValueOff;
     [menu addItem:exitItem];
 
+    NSMenu *langMenu = [[NSMenu alloc] initWithTitle:powera_loc(isEs, @"Language", @"Idioma")];
+    NSArray<NSDictionary<NSString *, NSString *> *> *langChoices = @[
+        @{@"label": powera_loc(isEs, @"Automatic (System)", @"Automático (sistema)"), @"key": @"auto"},
+        @{@"label": @"English", @"key": @"en"},
+        @{@"label": @"Español", @"key": @"es"}
+    ];
+    for (NSDictionary<NSString *, NSString *> *entry in langChoices) {
+        NSString *key = entry[@"key"];
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:entry[@"label"]
+                                                      action:@selector(selectLanguageItem:)
+                                               keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = key;
+        item.state = [self.languagePref isEqualToString:key]
+            ? NSControlStateValueOn
+            : NSControlStateValueOff;
+        [langMenu addItem:item];
+    }
+    NSMenuItem *langParent = [[NSMenuItem alloc]
+                              initWithTitle:powera_loc(isEs, @"Language / Idioma", @"Idioma / Language")
+                                     action:nil
+                              keyEquivalent:@""];
+    langParent.submenu = langMenu;
+    [menu addItem:langParent];
+
     [menu addItem:[NSMenuItem separatorItem]];
 
-    NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Detener y salir"
-                                                      action:@selector(terminate:)
-                                               keyEquivalent:@"q"];
+    NSMenuItem *quitItem = [[NSMenuItem alloc]
+                            initWithTitle:powera_loc(isEs, @"Quit", @"Detener y salir")
+                                   action:@selector(terminate:)
+                            keyEquivalent:@"q"];
     quitItem.target = NSApp;
     [menu addItem:quitItem];
 }
@@ -753,6 +897,22 @@ static void *worker_thread_main(void *arg) {
     NSString *key = sender.representedObject;
     if (!key) return;
     [self applyProfileSelection:key persist:YES];
+    [self updateStatusTooltip];
+}
+
+- (void)openControllerTester:(id)sender {
+    (void)sender;
+    [self.testerController showWithSpanish:powera_resolve_is_spanish(self.languagePref)];
+}
+
+- (void)selectLanguageItem:(NSMenuItem *)sender {
+    NSString *key = sender.representedObject;
+    if (![key isEqualToString:@"en"] && ![key isEqualToString:@"es"]) {
+        key = @"auto";
+    }
+    self.languagePref = key;
+    [[NSUserDefaults standardUserDefaults] setObject:key forKey:PREF_LANGUAGE_KEY];
+    [self.testerController updateLanguage:powera_resolve_is_spanish(key)];
     [self updateStatusTooltip];
 }
 
@@ -785,6 +945,8 @@ static void *worker_thread_main(void *arg) {
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
+    [self.testerController closeIfOpen];
+    self.testerController = nil;
     [self.tooltipTimer invalidate];
     self.tooltipTimer = nil;
 

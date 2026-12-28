@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "PowerA MacAdapter",
-  "version": "0.2.0",
-  "description": "Inyecta un mando Xbox estándar en la Gamepad API del navegador para controles con cable PowerA en macOS (WebUSB directo sin servidor o puente powera_bridge).",
+  "version": "0.4.0",
+  "default_locale": "en",
+  "description": "__MSG_extDescription__",
   "permissions": [
     "storage"
   ],
