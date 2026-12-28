@@ -1,189 +1,194 @@
 # powera-mac-adapter
 
-Adaptador en espacio de usuario y herramienta de diagnóstico para controles con cable **PowerA para Xbox Series X|S** en **macOS (Apple Silicon)**. Funciona directamente en **Microsoft Edge** y **Google Chrome** vía **WebUSB** (sin compilar nada ni levantar un servidor local), e incluye opcionalmente un puente nativo IOKit → WebSocket y una utilidad de diagnóstico en C con cero dependencias externas. Todo opera **sin desactivar SIP** y **sin modificar el firmware del control**.
+**English** | [Español](README.es.md)
 
-## Índice
+User-space adapter and USB diagnostic tool for wired **PowerA Xbox Series X|S** controllers on **macOS (Apple Silicon)**. Works directly in **Microsoft Edge** and **Google Chrome** via **WebUSB** (no build step and no local server required), and optionally includes a native IOKit → WebSocket bridge and a zero-dependency C diagnostic tool. Everything runs **without disabling SIP** and **without modifying controller firmware**.
 
-- [Inicio rápido](#inicio-rápido)
-- [Modelo soportado y verificado](#modelo-soportado-y-verificado)
-- [Arquitectura y estructura del repositorio](#arquitectura-y-estructura-del-repositorio)
-- [Modo opcional Bridge WebSocket](#modo-opcional-bridge-websocket)
-- [Diagnóstico USB e informes automáticos](#diagnóstico-usb-e-informes-automáticos)
-- [Alcance y limitaciones actuales](#alcance-y-limitaciones-actuales)
+## Table of Contents
 
-## Inicio rápido
+- [Quick Start](#quick-start)
+- [Supported Hardware](#supported-hardware)
+- [Architecture and Repository Structure](#architecture-and-repository-structure)
+- [Optional Mode WebSocket Bridge](#optional-mode-websocket-bridge)
+- [USB Diagnostics and Automatic Reports](#usb-diagnostics-and-automatic-reports)
+- [Current Scope and Limitations](#current-scope-and-limitations)
 
-El modo por defecto es **WebUSB directo**: no necesitas Xcode, `make` ni abrir una terminal.
+## Quick Start
 
-### 1. Conecta el control por USB
+The default mode is **direct WebUSB**: you do not need Xcode, `make`, or a terminal.
 
-Conecta el control PowerA a tu Mac por cable USB.
+### 1. Connect the controller via USB
 
-> Si antes probaste `powera_bridge`, asegúrate de cerrarlo con `Ctrl+C` para liberar la interfaz USB antes de usar WebUSB.
+Plug your PowerA controller into your Mac over USB.
 
-### 2. Carga la extensión en Edge o Chrome
+> If you previously ran `powera_bridge`, stop it with `Ctrl+C` first so it releases the USB interface before using WebUSB.
 
-- **Microsoft Edge**: abre `edge://extensions` → activa **Modo de desarrollador** → **Cargar desempaquetada** → selecciona la carpeta `extension/`.
-- **Google Chrome**: abre `chrome://extensions` → activa **Modo de desarrollador** → **Cargar descomprimida** → selecciona la carpeta `extension/`.
+### 2. Load the extension in Edge or Chrome
 
-### 3. Autoriza el control USB (solo la primera vez)
+- **Microsoft Edge**: open `edge://extensions` → enable **Developer mode** → **Load unpacked** → select the `extension/` folder.
+- **Google Chrome**: open `chrome://extensions` → enable **Developer mode** → **Load unpacked** → select the `extension/` folder.
 
-1. Abre el popup de la extensión **PowerA MacAdapter**.
-2. Confirma que está seleccionado **USB directo (sin server)** y pulsa **Autorizar control USB**.
-3. En la pestaña que se abre (`pair.html`), pulsa **Seleccionar control PowerA por USB** y elige el control en el selector del navegador.
+### 3. Authorize the USB controller (one-time setup)
 
-### 4. Verifica `ON` y juega o prueba
+> Note: the extension UI labels are currently in Spanish.
 
-La insignia del icono **PowerA MacAdapter** indica el estado actual:
+1. Open the **PowerA MacAdapter** extension popup.
+2. Confirm **USB directo (sin server)** is selected and click **Autorizar control USB**.
+3. In the tab that opens (`pair.html`), click **Seleccionar control PowerA por USB** and pick your controller in the browser's USB device chooser.
 
-| Insignia | Color | Significado |
+### 4. Verify `ON` and play or test
+
+The **PowerA MacAdapter** toolbar badge shows the current status:
+
+| Badge | Color | Meaning |
 | --- | --- | --- |
-| `ON` | Verde | Control PowerA conectado y activo. |
-| `WAIT` | Ámbar | Extensión activa esperando control (o falta autorizar USB). |
-| `OFF` | Gris | Extensión desactivada o bridge WebSocket desconectado. |
+| `ON` | Green | PowerA controller connected and active. |
+| `WAIT` | Amber | Extension active, waiting for controller (or USB permission not yet granted). |
+| `OFF` | Gray | Extension disabled or WebSocket bridge disconnected. |
 
-Para probarlo:
+Where to test:
 
-- **Probador local incluido**: abre `web/tester.html` en Edge o Chrome (modo **Gamepad API**).
-- **Probador externo**: `https://hardwaretester.com/gamepad`
+- **Built-in tester**: open `web/tester.html` in Edge or Chrome (**Gamepad API** mode).
+- **External tester**: `https://hardwaretester.com/gamepad`
 - **Xbox Cloud Gaming**: `https://www.xbox.com/play`
 
-> **Uso diario:** una vez autorizado, el control se reconecta automáticamente al desenchufar y volver a enchufar el cable (*hot-plug*). Desde el popup puedes ajustar la **Zona muerta** (`10%` por defecto) y el interruptor **Share como botón Guide**.
+> **Daily use:** once authorized, the controller reconnects automatically when unplugged and plugged back in (*hot-plug*). From the popup you can adjust **Zona muerta** (deadzone, `10%` default) and the **Share como botón Guide** toggle.
 
-## Modelo soportado y verificado
+## Supported Hardware
 
-| Modelo comercial | Nombre USB | Fabricante | VID / PID | Protocolo | Estado |
+| Commercial Model | USB Name | Manufacturer | VID / PID | Protocol | Status |
 | --- | --- | --- | --- | --- | --- |
-| PowerA Enhanced Wired Controller (Xbox Series X\|S) | `Xbox Series X EnWired Controller Blue inline` | `BDA` | `0x20d6` / `0x200a` | Xbox GIP (`0xff/0x47/0xd0`) | Verificado (250 Hz, 18 botones, analógicos, Share, vibración) |
+| PowerA Enhanced Wired Controller (Xbox Series X\|S) | `Xbox Series X EnWired Controller Blue inline` | `BDA` | `0x20d6` / `0x200a` | Xbox GIP (`0xff/0x47/0xd0`) | Verified (250 Hz, 18 buttons, analog sticks/triggers, Share, rumble) |
 
-Consulta la ficha técnica completa (descriptores USB, inicialización IOKit/WebUSB, mapa byte a byte GIP, deriva en reposo y contrato WebSocket) en [docs/powera-20d6-200a.md](docs/powera-20d6-200a.md).
+For the full technical specification (USB descriptors, IOKit/WebUSB initialization, byte-by-byte GIP packet map, resting drift, and WebSocket contract), see [docs/powera-20d6-200a.md](docs/powera-20d6-200a.md) *(in Spanish)*. The full Spanish guide is available at [README.es.md](README.es.md).
 
-## Arquitectura y estructura del repositorio
+## Architecture and Repository Structure
 
 ```text
-Modo por defecto (WebUSB directo, sin servidor):
-Control PowerA USB (0x20d6:0x200a)
-  -> WebUSB (extension/webusb-gip.js) en Service Worker
-  -> Relay (ISOLATED) -> Inyector (MAIN)
+Default mode (direct WebUSB, no server):
+PowerA USB Controller (0x20d6:0x200a)
+  -> WebUSB (extension/webusb-gip.js) in Service Worker
+  -> Relay (ISOLATED) -> Injector (MAIN)
   -> navigator.getGamepads() (W3C Standard Gamepad API + dual-rumble)
 
-Modo opcional / fallback (Bridge WebSocket):
-Control PowerA USB (0x20d6:0x200a)
+Optional / fallback mode (WebSocket Bridge):
+PowerA USB Controller (0x20d6:0x200a)
   -> IOKit / GIP (build/powera_bridge)
-  -> WebSocket local ws://127.0.0.1:19876 (RFC 6455)
-  -> Extensión MV3: Service Worker -> Relay (ISOLATED) -> Inyector (MAIN)
+  -> Local WebSocket ws://127.0.0.1:19876 (RFC 6455)
+  -> MV3 Extension: Service Worker -> Relay (ISOLATED) -> Injector (MAIN)
   -> navigator.getGamepads() (W3C Standard Gamepad API + dual-rumble)
 ```
 
-| Ruta | Descripción |
+| Path | Description |
 | --- | --- |
-| `extension/webusb-gip.js` | Driver WebUSB GIP ejecutado en el Service Worker (lectura `0x20`/`0x07`, deadzone, inversión Y, vibración `cmd=0x09` y *hot-plug*). |
-| `extension/pair.{html,js}` | Pestaña dedicada para autorizar el control con `navigator.usb.requestDevice()` (y olvidar dispositivos autorizados). |
-| `extension/background.js` | Service Worker MV3 que gestiona el modo activo (`webusb` por defecto o `websocket`), persistencia y estado de la insignia. |
-| `extension/content-relay.js` | Script de contenido (`ISOLATED`) que reenvía estados y comandos de vibración entre el Service Worker y la página. |
-| `extension/content-inject.js` | Script de contenido (`MAIN`) que envuelve `navigator.getGamepads()` exponiendo un `Xbox Wireless Controller` estándar W3C. |
-| `extension/popup.{html,css,js}` | Interfaz del popup (selector de modo, monitor en vivo, zona muerta, Share→Guide y prueba de vibración). |
-| `src/powera_bridge.c` | Puente nativo USB (IOKit GIP) → WebSocket con reconexión *hot-plug*, zona muerta suavizada, inversión de eje Y y vibración (`cmd=0x09`). |
-| `src/ws_server.{h,c}` | Servidor WebSocket RFC 6455 ligero sobre `127.0.0.1` (hasta 8 clientes simultáneos). |
-| `tools/usb_probe.c` | Utilidad de diagnóstico USB (`--list` y `--monitor`) para inspeccionar descriptores, inicializar GIP y capturar paquetes. |
-| `tools/gip_report.{h,c}` | Decodificador GIP (`0x20` Input / `0x07` Guide), deduplicación ignorando `buf[2]` y generador de informes Markdown. |
-| `web/tester.html` | Probador visual autocontenido con modos **Gamepad API** y **WebSocket directo**, canvas de sticks, barras LT/RT, tasa en Hz y prueba de vibración. |
-| `docs/powera-20d6-200a.md` | Ficha técnica y especificación detallada del modelo verificado `0x20d6:0x200a`. |
+| `extension/webusb-gip.js` | WebUSB GIP driver running in the Service Worker (`0x20`/`0x07` decoding, deadzone, Y-axis inversion, `cmd=0x09` rumble, and *hot-plug*). |
+| `extension/pair.{html,js}` | Dedicated tab to authorize the controller via `navigator.usb.requestDevice()` (and forget authorized devices). |
+| `extension/background.js` | MV3 Service Worker managing active mode (`webusb` default or `websocket`), persistence, and toolbar badge state. |
+| `extension/content-relay.js` | Content script (`ISOLATED`) relaying gamepad state and rumble commands between the Service Worker and the page. |
+| `extension/content-inject.js` | Content script (`MAIN`) wrapping `navigator.getGamepads()` to expose a standard W3C `Xbox Wireless Controller`. |
+| `extension/popup.{html,css,js}` | Popup UI (mode switcher, live monitor, deadzone slider, Share→Guide toggle, and rumble test). |
+| `src/powera_bridge.c` | Native USB (IOKit GIP) → WebSocket bridge with *hot-plug* reconnect, smooth deadzone, Y-axis inversion, and rumble (`cmd=0x09`). |
+| `src/ws_server.{h,c}` | Lightweight RFC 6455 WebSocket server on `127.0.0.1` (up to 8 concurrent clients). |
+| `tools/usb_probe.c` | USB diagnostic tool (`--list` and `--monitor`) to inspect descriptors, initialize GIP, and capture packets. |
+| `tools/gip_report.{h,c}` | GIP decoder (`0x20` Input / `0x07` Guide), deduplication ignoring `buf[2]`, and Markdown report generator. |
+| `web/tester.html` | Self-contained visual tester with **Gamepad API** and **direct WebSocket** modes, stick canvas, LT/RT bars, Hz counter, and rumble test. |
+| `docs/powera-20d6-200a.md` | Technical specification for verified model `0x20d6:0x200a` *(in Spanish)*. |
+| `README.es.md` | Spanish README. |
 
-## Modo opcional Bridge WebSocket
+## Optional Mode WebSocket Bridge
 
-Usa este modo únicamente si prefieres leer el dispositivo USB desde macOS con IOKit o si el navegador restringe el acceso WebUSB.
+Use this mode only if you prefer reading USB through native macOS IOKit or if your browser restricts WebUSB access.
 
-### Requisitos y compilación
+### Requirements and Build
 
-- macOS con Xcode Command Line Tools (`clang` y SDK de macOS).
-- Sin Homebrew, `libusb` ni paquetes externos (usa solo `IOKit`, `CoreFoundation`, `CommonCrypto` y sockets POSIX).
+- macOS with Xcode Command Line Tools (`clang` and macOS SDK).
+- No Homebrew, `libusb`, or external packages (uses only `IOKit`, `CoreFoundation`, `CommonCrypto`, and POSIX sockets).
 
 ```bash
 make
 ```
 
-Targets disponibles:
+Available targets:
 
 ```bash
-make all            # Compila build/usb_probe y build/powera_bridge
-make usb_probe      # Solo build/usb_probe
-make powera_bridge  # Solo build/powera_bridge
-make clean          # Elimina build/
+make all            # Builds build/usb_probe and build/powera_bridge
+make usb_probe      # Builds only build/usb_probe
+make powera_bridge  # Builds only build/powera_bridge
+make clean          # Removes build/
 ```
 
-### Ejecutar el puente local
+### Running the Local Bridge
 
-1. Abre el popup de **PowerA MacAdapter** y cambia el selector de modo a **Bridge WebSocket**.
-2. Ejecuta el puente en primer plano desde una terminal:
+1. Open the **PowerA MacAdapter** popup and switch the mode selector to **Bridge WebSocket**.
+2. Run the bridge in the foreground from a terminal:
 
 ```bash
 ./build/powera_bridge --share-as-guide --verbose
 ```
 
-Pulsa `Ctrl+C` en esa terminal para detenerlo limpiamente (envía vibración `0` y libera la interfaz USB).
+Press `Ctrl+C` in that terminal to stop cleanly (sends zero rumble and releases the USB interface).
 
-Para validarlo sin la extensión, puedes abrir `web/tester.html` en modo **WebSocket directo**.
+To validate it without the extension, open `web/tester.html` in **WebSocket directo** mode.
 
-Opciones de `build/powera_bridge`:
+`build/powera_bridge` options:
 
-| Opción | Descripción |
+| Option | Description |
 | --- | --- |
-| `--port <num>` | Puerto TCP en `127.0.0.1` (por defecto `19876`; `0` = efímero). |
-| `--deadzone <0.0..0.4>` | Zona muerta suavizada para los sticks (por defecto `0.10`). |
-| `--vid <hex>` | Filtra por `idVendor` (p. ej. `0x20d6`). |
-| `--pid <hex>` | Filtra por `idProduct` (p. ej. `0x200a`). |
-| `--seize` | Usa `USBDeviceOpenSeize` / `USBInterfaceOpenSeize` directamente. |
-| `--no-invert-y` | Desactiva la inversión de los ejes Y (por defecto se invierte de GIP al estándar W3C). |
-| `--share-as-guide` | Mapea el botón `Share` (`buf[18] & 0x01`) también al índice W3C `16` (`Guide`). |
-| `--verbose` | Muestra logs de conexiones WebSocket, vibración y cambios de estado. |
-| `-h`, `--help` | Muestra la ayuda CLI. |
+| `--port <num>` | TCP port on `127.0.0.1` (default `19876`; `0` = ephemeral). |
+| `--deadzone <0.0..0.4>` | Smooth deadzone for analog sticks (default `0.10`). |
+| `--vid <hex>` | Filter by `idVendor` (e.g., `0x20d6`). |
+| `--pid <hex>` | Filter by `idProduct` (e.g., `0x200a`). |
+| `--seize` | Use `USBDeviceOpenSeize` / `USBInterfaceOpenSeize` directly. |
+| `--no-invert-y` | Disable Y-axis inversion (by default inverted from GIP to W3C standard). |
+| `--share-as-guide` | Also map the `Share` button (`buf[18] & 0x01`) to W3C index `16` (`Guide`). |
+| `--verbose` | Log WebSocket connections, rumble commands, and state changes. |
+| `-h`, `--help` | Show CLI help. |
 
-## Diagnóstico USB e informes automáticos
+## USB Diagnostics and Automatic Reports
 
-La herramienta `tools/usb_probe.c` permite inspeccionar descriptores USB, abrir la interfaz GIP (`0xff/0x47/0xd0`), enviar el paquete de encendido y registrar paquetes en vivo. Requiere haber compilado con `make` (o `make usb_probe`).
+`tools/usb_probe.c` inspects USB descriptors, opens the GIP interface (`0xff/0x47/0xd0`), sends the power-on packet, and logs live packets. Requires building with `make` (or `make usb_probe`).
 
-### Listar dispositivos USB y descriptores
+### List USB devices and descriptors
 
 ```bash
 ./build/usb_probe --list
 ```
 
-*(Sin argumentos ejecuta `--list` por defecto.)*
+*(Running with no arguments defaults to `--list`.)*
 
-### Monitorear paquetes GIP
+### Monitor GIP packets
 
 ```bash
 ./build/usb_probe --monitor --init-gip --duration 20
 ```
 
-Opciones de `--monitor`:
+`--monitor` options:
 
-| Opción | Descripción |
+| Option | Description |
 | --- | --- |
-| `--vid <valor>` | Filtra por Vendor ID específico (hexadecimal o decimal). |
-| `--pid <valor>` | Filtra por Product ID específico (hexadecimal o decimal). |
-| `--init-gip` | Envía el paquete GIP de encendido (`05 20 00 01 00`) por Interrupt OUT antes de escuchar. |
-| `--duration <seg>` | Duración máxima en segundos (por defecto `10`; `0` = sin límite hasta `Ctrl+C`). |
-| `--seize` | Solicita apertura con `USBDeviceOpenSeize` / `USBInterfaceOpenSeize` directamente. |
-| `--show-all` | Muestra también paquetes consecutivos sin cambio de estado (ignorando `buf[2]`). |
-| `--report <ruta>` | Guarda el informe Markdown en la ruta indicada. |
-| `--no-report` | Desactiva la generación automática del informe Markdown. |
+| `--vid <value>` | Filter by Vendor ID (hexadecimal or decimal). |
+| `--pid <value>` | Filter by Product ID (hexadecimal or decimal). |
+| `--init-gip` | Send the GIP power-on packet (`05 20 00 01 00`) on Interrupt OUT before listening. |
+| `--duration <sec>` | Max duration in seconds (default `10`; `0` = unlimited until `Ctrl+C`). |
+| `--seize` | Request open with `USBDeviceOpenSeize` / `USBInterfaceOpenSeize` directly. |
+| `--show-all` | Also print consecutive packets with no state change (ignoring `buf[2]`). |
+| `--report <path>` | Write the Markdown report to the specified path. |
+| `--no-report` | Disable automatic Markdown report generation. |
 
-Por defecto, `--monitor` decodifica en vivo `cmd=0x20` (`GIP_CMD_INPUT`) y `cmd=0x07` (`GIP_CMD_VIRTUAL_KEY`), ignora el contador de secuencia `buf[2]` al detectar cambios y guarda automáticamente un informe Markdown en `reports/run-YYYYMMDD-HHMMSS.md` y una copia actualizada en `reports/latest.md` (incluso ante `Ctrl+C` o errores de apertura).
+By default, `--monitor` live-decodes `cmd=0x20` (`GIP_CMD_INPUT`) and `cmd=0x07` (`GIP_CMD_VIRTUAL_KEY`), ignores sequence counter `buf[2]` when detecting changes, and automatically writes a Markdown report to `reports/run-YYYYMMDD-HHMMSS.md` plus a copy at `reports/latest.md` (even on `Ctrl+C` or open errors).
 
-Si no se pasan `--vid` ni `--pid`, se busca automáticamente un dispositivo cuyo nombre contenga `Xbox` o `PowerA`, o cuyo `idVendor` sea `0x20d6`, `0x24c6`, `0x0e6f` o `0x045e`.
+If neither `--vid` nor `--pid` is passed, it automatically searches for a device whose name contains `Xbox` or `PowerA`, or whose `idVendor` is `0x20d6`, `0x24c6`, `0x0e6f`, or `0x045e`.
 
-### Notas sobre permisos y acceso en macOS
+### macOS Permissions and Sandbox Notes
 
-- Si otro proceso o servicio reclama el dispositivo o la interfaz, `USBDeviceOpen` / `USBInterfaceOpen` pueden devolver `kIOReturnExclusiveAccess` (`0xe00002c5`); la herramienta reintenta con `Seize` (o puede forzarse con `--seize`).
-- Dentro de entornos restringidos (sandbox), IOKit puede limitar la enumeración o el acceso a interfaces USB; ejecuta los binarios desde una terminal local de macOS.
+- If another process or service holds the device or interface, `USBDeviceOpen` / `USBInterfaceOpen` may return `kIOReturnExclusiveAccess` (`0xe00002c5`); the tool retries with `Seize` (or you can force it with `--seize`).
+- Inside restricted sandboxes, IOKit may block USB enumeration or interface access; run the binaries from a local macOS terminal.
 
-## Alcance y limitaciones actuales
+## Current Scope and Limitations
 
-- **Cubierto hoy:**
-  - Uso completo en navegadores basados en Chromium (**Microsoft Edge** y **Google Chrome**) vía **WebUSB directo** (sin servidor) y fallback **Bridge WebSocket**: 2 sticks analógicos con *deadzone* suavizada, gatillos analógicos `LT`/`RT`, 18 botones W3C (incluido `Share`), tasa de muestreo de 250 Hz y vibración `dual-rumble`.
-  - Funciona sin desactivar **SIP**, sin cuenta Apple Developer y sin tocar el firmware del control.
-- **No cubierto todavía:**
-  - **Gamepad virtual a nivel de sistema** para apps nativas (Steam, App Store, Apple Arcade, Safari sin extensión), ya que macOS exige *entitlements* restringidos de Apple (`DriverKit` / `IOHIDUserDevice`) o desactivar SIP en modo desarrollo local.
-  - **Audio del jack de 3.5 mm** (`Interface #1`, endpoints Isochronous `0x08` OUT / `0x87` IN).
+- **Covered today:**
+  - Full support in Chromium-based browsers (**Microsoft Edge** and **Google Chrome**) via **direct WebUSB** (no server) and **WebSocket Bridge** fallback: 2 analog sticks with smooth deadzone, analog `LT`/`RT` triggers, 18 W3C buttons (including `Share`), 250 Hz polling, and `dual-rumble`.
+  - Runs without disabling **SIP**, without an Apple Developer account, and without modifying controller firmware.
+- **Not covered yet:**
+  - **System-wide virtual gamepad** for native apps (Steam, App Store, Apple Arcade, Safari without extension), since macOS requires Apple-restricted entitlements (`DriverKit` / `IOHIDUserDevice`) or disabling SIP for local development.
+  - **3.5 mm audio jack** (`Interface #1`, Isochronous endpoints `0x08` OUT / `0x87` IN).
