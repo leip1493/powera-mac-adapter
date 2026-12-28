@@ -1,0 +1,37 @@
+{
+  "name": "Platformer Arrows",
+  "description": "Arrow keys shared by left stick and D-Pad, Z/X/C/V face buttons, right stick disabled.",
+  "deadzone": 0.10,
+  "trigger_threshold": 0.35,
+  "left_stick": {
+    "mode": "keys",
+    "threshold": 0.35,
+    "up": "up",
+    "down": "down",
+    "left": "left",
+    "right": "right"
+  },
+  "right_stick": {
+    "mode": "disabled"
+  },
+  "buttons": {
+    "a": "z",
+    "b": "x",
+    "x": "c",
+    "y": "v",
+    "lb": "a",
+    "rb": "s",
+    "lt": "left_shift",
+    "rt": "d",
+    "view": "return",
+    "menu": "escape",
+    "ls": "none",
+    "rs": "none",
+    "dpad_up": "up",
+    "dpad_down": "down",
+    "dpad_left": "left",
+    "dpad_right": "right",
+    "guide": "none",
+    "share": "none"
+  }
+}

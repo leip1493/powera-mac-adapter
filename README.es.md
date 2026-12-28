@@ -7,6 +7,7 @@ Adaptador en espacio de usuario y herramienta de diagnóstico para controles con
 ## Índice
 
 - [Inicio rápido](#inicio-rápido)
+- [Apps nativas en macOS mapeador teclado y ratón](#apps-nativas-en-macos-mapeador-teclado-y-ratón)
 - [Modelo soportado y verificado](#modelo-soportado-y-verificado)
 - [Arquitectura y estructura del repositorio](#arquitectura-y-estructura-del-repositorio)
 - [Modo opcional Bridge WebSocket](#modo-opcional-bridge-websocket)
@@ -52,6 +53,60 @@ Para probarlo:
 
 > **Uso diario:** una vez autorizado, el control se reconecta automáticamente al desenchufar y volver a enchufar el cable (*hot-plug*). Desde el popup puedes ajustar la **Zona muerta** (`10%` por defecto) y el interruptor **Share como botón Guide**.
 
+## Apps nativas en macOS mapeador teclado y ratón
+
+Para usar tu control PowerA en apps y juegos nativos de macOS (escritorio, multimedia, emuladores o juegos de teclado/ratón) **sin desactivar SIP**, usa `build/powera_keys`. Convierte la entrada USB GIP directamente a eventos `CGEvent` de teclado, ratón y scroll mediante perfiles JSON.
+
+### Modo unificado recomendado (navegador + apps nativas, un solo dueño USB)
+
+Como macOS solo permite un único dueño exclusivo por interfaz USB, la forma más cómoda de usar **a la vez** el navegador y apps nativas sin apagar ni encender nada es ejecutar `build/powera_bridge` con `--keys-profile`:
+
+```bash
+make
+./build/powera_bridge --keys-profile profiles/desktop-media.json --share-as-guide
+```
+
+Deja la extensión **PowerA MacAdapter** en modo **Bridge WebSocket**. Cuando un navegador Chromium (Edge, Chrome, Brave, Arc, Vivaldi) está en foco y conectado por WebSocket, `CGEvent` se pausa automáticamente (soltando teclas) para usar solo Gamepad W3C + vibración. Al cambiar a cualquier app nativa de macOS, se reactiva el mapeo teclado/ratón/scroll solo.
+
+### Compilar y listar perfiles (`powera_keys` independiente)
+
+```bash
+make powera_keys
+./build/powera_keys --list-profiles
+```
+
+Perfiles incluidos en `profiles/`:
+
+| Perfil | Descripción |
+| --- | --- |
+| `profiles/fps-wasd.json` | WASD en stick izquierdo, cámara con ratón suavizado en stick derecho, gatillos para apuntar/disparar (`LT`/`RT`). |
+| `profiles/platformer-arrows.json` | Flechas compartidas entre stick izquierdo y D-Pad (con *refcounting*), `Z`/`X`/`C`/`V` en botones frontales y stick derecho desactivado. |
+| `profiles/desktop-media.json` | Cursor de ratón en stick izquierdo, scroll natural suavizado en stick derecho y atajos de navegación/media (`cmd+left_bracket`, `cmd+right_bracket`, `cmd+tab`). |
+
+### Ejecutar
+
+```bash
+./build/powera_keys --profile profiles/fps-wasd.json
+```
+
+> **Permiso de Accesibilidad en macOS:** la primera vez que lo ejecutes sin `--dry-run`, activa tu app de terminal en **Ajustes del Sistema → Privacidad y seguridad → Accesibilidad** (o usa `--prompt-accessibility`). Puedes probar la carga de perfiles y eventos sin permisos usando `--dry-run`.
+
+Opciones de `build/powera_keys`:
+
+| Opción | Descripción |
+| --- | --- |
+| `--profile <ruta>` | Carga un perfil JSON (por defecto `profiles/fps-wasd.json` si existe). |
+| `--list-profiles` | Lista los perfiles JSON disponibles en `profiles/` y sale. |
+| `--validate-profile <ruta>` | Valida un perfil JSON, muestra su resumen y sale. |
+| `--deadzone <0.0..0.4>` | Sobrescribe la zona muerta del perfil. |
+| `--sensitivity <0.1..200>` | Sobrescribe la sensibilidad de sticks en modo `mouse`/`scroll`. |
+| `--vid <hex>` / `--pid <hex>` | Filtra el dispositivo USB por Vendor/Product ID. |
+| `--seize` | Usa `USBDeviceOpenSeize` / `USBInterfaceOpenSeize` directamente. |
+| `--dry-run` | Imprime los eventos mapeados por stdout sin enviar `CGEvent` ni requerir Accesibilidad. |
+| `--prompt-accessibility` | Abre el diálogo de permiso de Accesibilidad de macOS si no está autorizado. |
+| `--verbose` | Muestra logs de conexión/desconexión USB. |
+| `-h`, `--help` | Muestra la ayuda CLI. |
+
 ## Modelo soportado y verificado
 
 | Modelo comercial | Nombre USB | Fabricante | VID / PID | Protocolo | Estado |
@@ -85,7 +140,14 @@ Control PowerA USB (0x20d6:0x200a)
 | `extension/content-relay.js` | Script de contenido (`ISOLATED`) que reenvía estados y comandos de vibración entre el Service Worker y la página. |
 | `extension/content-inject.js` | Script de contenido (`MAIN`) que envuelve `navigator.getGamepads()` exponiendo un `Xbox Wireless Controller` estándar W3C. |
 | `extension/popup.{html,css,js}` | Interfaz del popup (selector de modo, monitor en vivo, zona muerta, Share→Guide y prueba de vibración). |
-| `src/powera_bridge.c` | Puente nativo USB (IOKit GIP) → WebSocket con reconexión *hot-plug*, zona muerta suavizada, inversión de eje Y y vibración (`cmd=0x09`). |
+| `src/powera_bridge.c` | Puente unificado USB (IOKit GIP) → WebSocket con auto-switch opcional a `CGEvent`, reconexión *hot-plug*, zona muerta suavizada, inversión de eje Y y vibración (`cmd=0x09`). |
+| `src/macos_focus.{h,m}` | Detector de app activa en macOS (`NSWorkspace`) para conmutación automática navegador ↔ apps nativas. |
+| `src/powera_keys.c` | Mapeador nativo USB (IOKit GIP) → `CGEvent` teclado/ratón/scroll para apps nativas de macOS sin desactivar SIP. |
+| `src/gip_usb.{h,c}` | Lector reutilizable IOKit GIP USB con reconexión *hot-plug* y zona muerta suavizada. |
+| `src/keymap_profile.{h,c}` | Parser JSON de perfiles sin dependencias y tabla de keycodes ANSI/combos de macOS. |
+| `src/cg_mapper.{h,c}` | Motor de mapeo (refcounting, histéresis, curvas sub-píxel) y emisor `CGEvent`. |
+| `profiles/*.json` | Perfiles JSON listos para usar (`fps-wasd`, `platformer-arrows`, `desktop-media`). |
+| `tests/test_powera_keys.c` | Pruebas unitarias de validación JSON, combos, refcounting, histéresis, ratón/scroll y limpieza al desconectar. |
 | `src/ws_server.{h,c}` | Servidor WebSocket RFC 6455 ligero sobre `127.0.0.1` (hasta 8 clientes simultáneos). |
 | `tools/usb_probe.c` | Utilidad de diagnóstico USB (`--list` y `--monitor`) para inspeccionar descriptores, inicializar GIP y capturar paquetes. |
 | `tools/gip_report.{h,c}` | Decodificador GIP (`0x20` Input / `0x07` Guide), deduplicación ignorando `buf[2]` y generador de informes Markdown. |
@@ -109,9 +171,11 @@ make
 Targets disponibles:
 
 ```bash
-make all            # Compila build/usb_probe y build/powera_bridge
+make all            # Compila build/usb_probe, build/powera_bridge y build/powera_keys
 make usb_probe      # Solo build/usb_probe
 make powera_bridge  # Solo build/powera_bridge
+make powera_keys    # Solo build/powera_keys
+make test           # Ejecuta pruebas unitarias y valida profiles/*.json
 make clean          # Elimina build/
 ```
 
@@ -140,6 +204,11 @@ Opciones de `build/powera_bridge`:
 | `--no-invert-y` | Desactiva la inversión de los ejes Y (por defecto se invierte de GIP al estándar W3C). |
 | `--share-as-guide` | Mapea el botón `Share` (`buf[18] & 0x01`) también al índice W3C `16` (`Guide`). |
 | `--verbose` | Muestra logs de conexiones WebSocket, vibración y cambios de estado. |
+| `--keys-profile <ruta>` | Activa mapeo `CGEvent` integrado con un perfil JSON (por defecto `--keys-mode auto`). |
+| `--keys-mode <auto\|always\|off>` | `auto` pausa `CGEvent` si un navegador Chromium está en foco con cliente WS activo; `always` ejecuta ambos; `off` desactiva `CGEvent`. |
+| `--keys-sensitivity <0.1..200>` | Sobrescribe la sensibilidad de sticks en modo `mouse`/`scroll`. |
+| `--keys-dry-run` | Imprime eventos `CGEvent` por stdout sin requerir permiso de Accesibilidad. |
+| `--prompt-accessibility` | Abre el diálogo de permiso de Accesibilidad de macOS si no está autorizado. |
 | `-h`, `--help` | Muestra la ayuda CLI. |
 
 ## Diagnóstico USB e informes automáticos
@@ -186,7 +255,8 @@ Si no se pasan `--vid` ni `--pid`, se busca automáticamente un dispositivo cuyo
 
 - **Cubierto hoy:**
   - Uso completo en navegadores basados en Chromium (**Microsoft Edge** y **Google Chrome**) vía **WebUSB directo** (sin servidor) y fallback **Bridge WebSocket**: 2 sticks analógicos con *deadzone* suavizada, gatillos analógicos `LT`/`RT`, 18 botones W3C (incluido `Share`), tasa de muestreo de 250 Hz y vibración `dual-rumble`.
+  - Apps y juegos nativos en macOS vía mapeo teclado/ratón/scroll (`build/powera_keys` con `CGEvent` y perfiles JSON).
   - Funciona sin desactivar **SIP**, sin cuenta Apple Developer y sin tocar el firmware del control.
 - **No cubierto todavía:**
-  - **Gamepad virtual a nivel de sistema** para apps nativas (Steam, App Store, Apple Arcade, Safari sin extensión), ya que macOS exige *entitlements* restringidos de Apple (`DriverKit` / `IOHIDUserDevice`) o desactivar SIP en modo desarrollo local.
+  - **Gamepad virtual a nivel de sistema** (`DriverKit` / `IOHIDUserDevice`), ya que macOS exige *entitlements* restringidos de Apple o desactivar SIP en modo desarrollo local.
   - **Audio del jack de 3.5 mm** (`Interface #1`, endpoints Isochronous `0x08` OUT / `0x87` IN).

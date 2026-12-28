@@ -1,0 +1,38 @@
+{
+  "name": "Desktop & Media",
+  "description": "Mouse cursor on left stick, smooth scrolling on right stick, browser/media shortcuts.",
+  "deadzone": 0.10,
+  "trigger_threshold": 0.35,
+  "left_stick": {
+    "mode": "mouse",
+    "sensitivity": 14.0,
+    "curve": 1.6,
+    "invert_y": false
+  },
+  "right_stick": {
+    "mode": "scroll",
+    "sensitivity": 10.0,
+    "curve": 1.4,
+    "invert_y": false
+  },
+  "buttons": {
+    "a": "mouse_left",
+    "b": "escape",
+    "x": "mouse_right",
+    "y": "space",
+    "lb": "cmd+left_bracket",
+    "rb": "cmd+right_bracket",
+    "lt": "mouse_right",
+    "rt": "mouse_left",
+    "view": "cmd+tab",
+    "menu": "return",
+    "ls": "none",
+    "rs": "none",
+    "dpad_up": "up",
+    "dpad_down": "down",
+    "dpad_left": "left",
+    "dpad_right": "right",
+    "guide": "none",
+    "share": "f"
+  }
+}

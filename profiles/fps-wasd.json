@@ -1,0 +1,40 @@
+{
+  "name": "FPS WASD",
+  "description": "WASD on left stick, smooth mouse look on right stick, triggers for aim/fire.",
+  "deadzone": 0.10,
+  "trigger_threshold": 0.35,
+  "left_stick": {
+    "mode": "keys",
+    "threshold": 0.35,
+    "up": "w",
+    "down": "s",
+    "left": "a",
+    "right": "d"
+  },
+  "right_stick": {
+    "mode": "mouse",
+    "sensitivity": 16.0,
+    "curve": 1.6,
+    "invert_y": false
+  },
+  "buttons": {
+    "a": "space",
+    "b": "c",
+    "x": "r",
+    "y": "e",
+    "lb": "q",
+    "rb": "f",
+    "lt": "mouse_right",
+    "rt": "mouse_left",
+    "view": "tab",
+    "menu": "escape",
+    "ls": "left_shift",
+    "rs": "v",
+    "dpad_up": "1",
+    "dpad_down": "2",
+    "dpad_left": "3",
+    "dpad_right": "4",
+    "guide": "none",
+    "share": "m"
+  }
+}

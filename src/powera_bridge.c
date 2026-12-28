@@ -1,17 +1,18 @@
 /*
- * powera_bridge.c - Puente nativo USB (IOKit GIP) -> WebSocket (W3C Gamepad) para macOS.
+ * powera_bridge.c - Puente unificado USB (IOKit GIP) -> WebSocket (W3C Gamepad)
+ *                   + mapeador opcional teclado/raton (CGEvent) para apps nativas.
  *
- * Expone un control PowerA / Xbox Series X|S en ws://127.0.0.1:<port> con latencia minima,
- * reconexion hot-plug y soporte de vibracion (rumble) desde el navegador.
+ * Un solo dueno del USB:
+ * - Si el navegador Chromium esta en foco y conectado por WebSocket: envia Gamepad W3C + rumble
+ *   y pausa automaticamente CGEvent (liberando teclas).
+ * - Si el foco cambia a una app nativa de macOS: activa automaticamente CGEvent.
  */
 
+#include "cg_mapper.h"
+#include "gip_usb.h"
+#include "keymap_profile.h"
+#include "macos_focus.h"
 #include "ws_server.h"
-
-#include <CoreFoundation/CoreFoundation.h>
-#include <IOKit/IOCFPlugIn.h>
-#include <IOKit/IOKitLib.h>
-#include <IOKit/IOReturn.h>
-#include <IOKit/usb/IOUSBLib.h>
 
 #include <ctype.h>
 #include <errno.h>
@@ -25,15 +26,11 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-#include <unistd.h>
 
-#define GIP_CLASS              0xFF
-#define GIP_SUBCLASS           0x47
-#define GIP_PROTOCOL           0xD0
-#define MAX_USB_PACKET_SIZE    512
-#define HEARTBEAT_INTERVAL_MS  2000
-#define RECONNECT_INTERVAL_MS  1000
-#define USB_RUNLOOP_SLICE_SEC  0.05
+#define HEARTBEAT_INTERVAL_MS   2000
+#define FOCUS_POLL_INTERVAL_MS  150
+#define KEYS_POLL_TIMEOUT_MS    8
+#define WS_ONLY_POLL_TIMEOUT_MS 100
 
 static volatile sig_atomic_t g_stop_requested = 0;
 
@@ -48,51 +45,26 @@ typedef struct {
     bool invert_y;
     bool share_as_guide;
     bool verbose;
+
+    const char *keys_profile_path;
+    bool has_keys_mode;
+    bridge_keys_mode_t keys_mode;
+    bool has_keys_sensitivity;
+    double keys_sensitivity;
+    bool keys_dry_run;
+    bool prompt_accessibility;
 } bridge_opts_t;
-
-typedef struct {
-    char product[256];
-    char vendor[256];
-    uint16_t id_vendor;
-    uint16_t id_product;
-} usb_device_info_t;
-
-typedef struct {
-    bool connected;
-    char device_name[256];
-    uint16_t vid;
-    uint16_t pid;
-
-    double axes[4];    /* [lx, ly, rx, ry] */
-    double buttons[18]; /* W3C Standard Gamepad + [17]=Share */
-    bool guide_raw;
-    bool share_raw;
-} gamepad_state_t;
-
-typedef struct {
-    bool pending;
-    uint8_t left;
-    uint8_t right;
-    uint8_t duration_10ms;
-} rumble_cmd_t;
 
 typedef struct {
     bridge_opts_t opts;
     ws_server_t *ws;
+    gip_usb_t *usb;
 
     pthread_mutex_t lock;
-    gamepad_state_t state;
+    gip_gamepad_state_t state;
     bool state_dirty;
-
-    rumble_cmd_t rumble;
-    CFRunLoopRef usb_runloop;
+    bool was_connected;
 } bridge_ctx_t;
-
-typedef struct {
-    bool completed;
-    IOReturn result;
-    uint32_t bytes_read;
-} async_read_state_t;
 
 static void handle_signal(int sig) {
     (void)sig;
@@ -122,70 +94,6 @@ static int64_t epoch_ms(void) {
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
 }
 
-static uint16_t read_u16_le(const uint8_t *p) {
-    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
-
-static int16_t read_i16_le(const uint8_t *p) {
-    uint16_t u = read_u16_le(p);
-    int16_t s = 0;
-    memcpy(&s, &u, sizeof(s));
-    return s;
-}
-
-static double clean_zero(double v) {
-    return (fabs(v) < 0.00005) ? 0.0 : v;
-}
-
-static double normalize_stick_axis(int16_t raw, double deadzone) {
-    double v = (raw < 0) ? ((double)raw / 32768.0) : ((double)raw / 32767.0);
-    if (v > 1.0) v = 1.0;
-    if (v < -1.0) v = -1.0;
-
-    if (deadzone > 0.0) {
-        double av = fabs(v);
-        if (av <= deadzone) {
-            return 0.0;
-        }
-        double scaled = (av - deadzone) / (1.0 - deadzone);
-        if (scaled > 1.0) {
-            scaled = 1.0;
-        }
-        v = (v < 0.0) ? -scaled : scaled;
-    }
-    return clean_zero(v);
-}
-
-static double normalize_trigger(uint16_t raw) {
-    if (raw > 1023) {
-        raw = 1023;
-    }
-    return clean_zero((double)raw / 1023.0);
-}
-
-static bool gamepad_states_equal(const gamepad_state_t *a, const gamepad_state_t *b) {
-    if (a->connected != b->connected) {
-        return false;
-    }
-    if (!a->connected) {
-        return true;
-    }
-    if (a->vid != b->vid || a->pid != b->pid) {
-        return false;
-    }
-    for (int i = 0; i < 4; i++) {
-        if (fabs(a->axes[i] - b->axes[i]) >= 0.00005) {
-            return false;
-        }
-    }
-    for (int i = 0; i < 18; i++) {
-        if (fabs(a->buttons[i] - b->buttons[i]) >= 0.00005) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static void json_escape_string(const char *src, char *dst, size_t dst_size) {
     if (!dst || dst_size == 0) {
         return;
@@ -208,7 +116,7 @@ static void json_escape_string(const char *src, char *dst, size_t dst_size) {
     dst[pos] = '\0';
 }
 
-static size_t format_state_json(const gamepad_state_t *st, char *out, size_t out_size) {
+static size_t format_state_json(const gip_gamepad_state_t *st, char *out, size_t out_size) {
     int64_t ts = epoch_ms();
     if (!st->connected) {
         int n = snprintf(
@@ -350,11 +258,88 @@ static bool parse_rumble_message(
     return true;
 }
 
-/* ==================== Callbacks de WebSocket ==================== */
+/* ==================== Dry-run emitter ==================== */
+
+static void dry_run_send_key(uint16_t keycode, uint8_t modifiers, bool is_down, void *ctx) {
+    (void)ctx;
+    printf("[keys-dry-run] KEY %-4s keycode=0x%02x mods=0x%02x\n",
+           is_down ? "DOWN" : "UP", keycode, modifiers);
+    fflush(stdout);
+}
+
+static const char *mouse_btn_label(keymap_mouse_btn_t btn) {
+    switch (btn) {
+        case KEYMAP_MOUSE_RIGHT:  return "right";
+        case KEYMAP_MOUSE_MIDDLE: return "middle";
+        default:                  return "left";
+    }
+}
+
+static void dry_run_send_mouse_button(keymap_mouse_btn_t btn, bool is_down, void *ctx) {
+    (void)ctx;
+    printf("[keys-dry-run] MOUSE %-4s button=%s\n",
+           is_down ? "DOWN" : "UP", mouse_btn_label(btn));
+    fflush(stdout);
+}
+
+static void dry_run_send_mouse_move(int32_t dx, int32_t dy, uint8_t held_mouse_mask, void *ctx) {
+    (void)ctx;
+    printf("[keys-dry-run] MOUSE MOVE dx=%d dy=%d held=0x%02x\n", dx, dy, held_mouse_mask);
+    fflush(stdout);
+}
+
+static void dry_run_send_scroll(int32_t dx, int32_t dy, void *ctx) {
+    (void)ctx;
+    printf("[keys-dry-run] SCROLL dx=%d dy=%d\n", dx, dy);
+    fflush(stdout);
+}
+
+/* ==================== Callbacks USB & WebSocket ==================== */
+
+static void on_usb_state(const gip_gamepad_state_t *snap, void *user_data) {
+    bridge_ctx_t *ctx = (bridge_ctx_t *)user_data;
+    if (!ctx || !snap) return;
+
+    bool log_connect = false;
+    bool log_disconnect = false;
+
+    pthread_mutex_lock(&ctx->lock);
+    ctx->state = *snap;
+    ctx->state_dirty = true;
+    if (snap->connected && !ctx->was_connected) {
+        ctx->was_connected = true;
+        log_connect = true;
+    } else if (!snap->connected && ctx->was_connected) {
+        ctx->was_connected = false;
+        log_disconnect = true;
+    }
+    pthread_mutex_unlock(&ctx->lock);
+
+    if (log_connect) {
+        printf("[usb] Control conectado: %s (0x%04x:0x%04x)\n",
+               snap->device_name, snap->vid, snap->pid);
+        fflush(stdout);
+    } else if (log_disconnect) {
+        printf("[usb] Control desconectado. Esperando reconexion...\n");
+        fflush(stdout);
+    } else if (ctx->opts.verbose && snap->connected) {
+        printf("[usb] axes=[%.2f,%.2f,%.2f,%.2f] LT=%.2f RT=%.2f A=%d B=%d X=%d Y=%d Guide=%d Share=%d\n",
+               snap->axes[0], snap->axes[1], snap->axes[2], snap->axes[3],
+               snap->buttons[6], snap->buttons[7],
+               (int)snap->buttons[0], (int)snap->buttons[1],
+               (int)snap->buttons[2], (int)snap->buttons[3],
+               (int)snap->buttons[16], (int)snap->buttons[17]);
+        fflush(stdout);
+    }
+
+    if (ctx->ws) {
+        ws_server_wake(ctx->ws);
+    }
+}
 
 static void on_ws_connect(ws_server_t *srv, int client_id, void *user_data) {
     bridge_ctx_t *ctx = (bridge_ctx_t *)user_data;
-    gamepad_state_t snap;
+    gip_gamepad_state_t snap;
 
     pthread_mutex_lock(&ctx->lock);
     snap = ctx->state;
@@ -398,21 +383,8 @@ static void on_ws_message(
         return;
     }
 
-    CFRunLoopRef rl = NULL;
-    pthread_mutex_lock(&ctx->lock);
-    ctx->rumble.pending = true;
-    ctx->rumble.left = left;
-    ctx->rumble.right = right;
-    ctx->rumble.duration_10ms = dur_10ms;
-    rl = ctx->usb_runloop;
-    if (rl) {
-        CFRetain(rl);
-    }
-    pthread_mutex_unlock(&ctx->lock);
-
-    if (rl) {
-        CFRunLoopStop(rl);
-        CFRelease(rl);
+    if (ctx->usb) {
+        gip_usb_request_rumble(ctx->usb, left, right, dur_10ms);
     }
 
     if (ctx->opts.verbose) {
@@ -422,659 +394,39 @@ static void on_ws_message(
     }
 }
 
-/* ==================== Helpers IOKit USB ==================== */
-
-static bool get_registry_string(io_service_t service, CFStringRef key, char *out, size_t out_size) {
-    out[0] = '\0';
-    CFTypeRef prop = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0);
-    if (!prop) {
-        return false;
-    }
-    bool ok = false;
-    if (CFGetTypeID(prop) == CFStringGetTypeID()) {
-        ok = CFStringGetCString((CFStringRef)prop, out, (CFIndex)out_size, kCFStringEncodingUTF8);
-    }
-    CFRelease(prop);
-    return ok;
-}
-
-static bool get_registry_u32(io_service_t service, CFStringRef key, uint32_t *out) {
-    CFTypeRef prop = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0);
-    if (!prop) {
-        return false;
-    }
-    bool ok = false;
-    if (CFGetTypeID(prop) == CFNumberGetTypeID()) {
-        int64_t val = 0;
-        if (CFNumberGetValue((CFNumberRef)prop, kCFNumberSInt64Type, &val)) {
-            *out = (uint32_t)val;
-            ok = true;
-        }
-    }
-    CFRelease(prop);
-    return ok;
-}
-
-static void read_device_registry_info(io_service_t service, usb_device_info_t *info) {
-    memset(info, 0, sizeof(*info));
-
-    if (!get_registry_string(service, CFSTR("USB Product Name"), info->product, sizeof(info->product)) &&
-        !get_registry_string(service, CFSTR("kUSBProductString"), info->product, sizeof(info->product))) {
-        io_name_t entry_name;
-        if (IORegistryEntryGetName(service, entry_name) == KERN_SUCCESS) {
-            snprintf(info->product, sizeof(info->product), "%s", entry_name);
-        } else {
-            snprintf(info->product, sizeof(info->product), "Xbox Controller");
-        }
-    }
-
-    if (!get_registry_string(service, CFSTR("USB Vendor Name"), info->vendor, sizeof(info->vendor))) {
-        (void)get_registry_string(service, CFSTR("kUSBVendorString"), info->vendor, sizeof(info->vendor));
-    }
-
-    uint32_t tmp = 0;
-    if (get_registry_u32(service, CFSTR(kUSBVendorID), &tmp))  info->id_vendor = (uint16_t)tmp;
-    if (get_registry_u32(service, CFSTR(kUSBProductID), &tmp)) info->id_product = (uint16_t)tmp;
-}
-
-static bool is_known_xbox_or_powera(const usb_device_info_t *info) {
-    if (info->id_vendor == 0x20d6 ||
-        info->id_vendor == 0x24c6 ||
-        info->id_vendor == 0x0e6f ||
-        info->id_vendor == 0x045e) {
-        return true;
-    }
-    if (strcasestr(info->product, "xbox") != NULL ||
-        strcasestr(info->product, "powera") != NULL ||
-        strcasestr(info->vendor, "xbox") != NULL ||
-        strcasestr(info->vendor, "powera") != NULL) {
-        return true;
-    }
-    return false;
-}
-
-static bool matches_target(const usb_device_info_t *info, const bridge_opts_t *opts) {
-    if (opts->has_vid || opts->has_pid) {
-        if (opts->has_vid && info->id_vendor != opts->vid) return false;
-        if (opts->has_pid && info->id_product != opts->pid) return false;
-        return true;
-    }
-    return is_known_xbox_or_powera(info);
-}
-
-static io_service_t find_target_device(const bridge_opts_t *opts, usb_device_info_t *out_info) {
-    CFMutableDictionaryRef matching = IOServiceMatching(kIOUSBDeviceClassName);
-    if (!matching) {
-        return IO_OBJECT_NULL;
-    }
-
-    io_iterator_t iter = IO_OBJECT_NULL;
-    kern_return_t kr = IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iter);
-    if (kr != kIOReturnSuccess) {
-        return IO_OBJECT_NULL;
-    }
-
-    io_service_t matched = IO_OBJECT_NULL;
-    io_service_t service = IO_OBJECT_NULL;
-    while ((service = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
-        usb_device_info_t info;
-        read_device_registry_info(service, &info);
-        if (matches_target(&info, opts)) {
-            matched = service;
-            *out_info = info;
-            break;
-        }
-        IOObjectRelease(service);
-    }
-
-    IOObjectRelease(iter);
-    return matched;
-}
-
-static IOReturn create_usb_device_interface(io_service_t service, IOUSBDeviceInterface320 ***out_dev) {
-    *out_dev = NULL;
-    IOCFPlugInInterface **plug_in = NULL;
-    SInt32 score = 0;
-
-    kern_return_t kr = IOCreatePlugInInterfaceForService(
-        service, kIOUSBDeviceUserClientTypeID, kIOCFPlugInInterfaceID, &plug_in, &score
-    );
-    if (kr != kIOReturnSuccess || !plug_in) {
-        return (kr != kIOReturnSuccess) ? kr : kIOReturnError;
-    }
-
-    HRESULT hr = (*plug_in)->QueryInterface(
-        plug_in, CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID320), (LPVOID *)out_dev
-    );
-    (*plug_in)->Release(plug_in);
-
-    if (hr != S_OK || !*out_dev) {
-        *out_dev = NULL;
-        return kIOReturnUnsupported;
-    }
-    return kIOReturnSuccess;
-}
-
-static IOReturn create_usb_interface_interface(
-    io_service_t service,
-    IOUSBInterfaceInterface300 ***out_intf
-) {
-    *out_intf = NULL;
-    IOCFPlugInInterface **plug_in = NULL;
-    SInt32 score = 0;
-
-    kern_return_t kr = IOCreatePlugInInterfaceForService(
-        service, kIOUSBInterfaceUserClientTypeID, kIOCFPlugInInterfaceID, &plug_in, &score
-    );
-    if (kr != kIOReturnSuccess || !plug_in) {
-        return (kr != kIOReturnSuccess) ? kr : kIOReturnError;
-    }
-
-    HRESULT hr = (*plug_in)->QueryInterface(
-        plug_in, CFUUIDGetUUIDBytes(kIOUSBInterfaceInterfaceID300), (LPVOID *)out_intf
-    );
-    (*plug_in)->Release(plug_in);
-
-    if (hr != S_OK || !*out_intf) {
-        *out_intf = NULL;
-        return kIOReturnUnsupported;
-    }
-    return kIOReturnSuccess;
-}
-
-static void find_interrupt_pipes(
-    IOUSBInterfaceInterface300 **intf,
-    uint8_t *out_in_pipe,
-    uint16_t *out_in_max_pkt,
-    uint8_t *out_out_pipe
-) {
-    *out_in_pipe = 0;
-    *out_in_max_pkt = 64;
-    *out_out_pipe = 0;
-
-    UInt8 num_endpoints = 0;
-    if ((*intf)->GetNumEndpoints(intf, &num_endpoints) != kIOReturnSuccess) {
-        return;
-    }
-
-    for (UInt8 pipe_ref = 1; pipe_ref <= num_endpoints; pipe_ref++) {
-        UInt8 direction = 0, number = 0, transfer_type = 0, interval = 0;
-        UInt16 max_pkt = 0;
-        if ((*intf)->GetPipeProperties(
-                intf, pipe_ref, &direction, &number, &transfer_type, &max_pkt, &interval
-            ) != kIOReturnSuccess) {
-            continue;
-        }
-        if (transfer_type == kUSBInterrupt && direction == kUSBIn && *out_in_pipe == 0) {
-            *out_in_pipe = pipe_ref;
-            *out_in_max_pkt = (max_pkt > 0) ? max_pkt : 64;
-        } else if (transfer_type == kUSBInterrupt && direction == kUSBOut && *out_out_pipe == 0) {
-            *out_out_pipe = pipe_ref;
-        }
-    }
-}
-
-static IOReturn open_interface_auto(IOUSBInterfaceInterface300 **intf, bool force_seize) {
-    if (force_seize) {
-        return (*intf)->USBInterfaceOpenSeize(intf);
-    }
-    IOReturn kr = (*intf)->USBInterfaceOpen(intf);
-    if (kr == kIOReturnExclusiveAccess) {
-        kr = (*intf)->USBInterfaceOpenSeize(intf);
-    }
-    return kr;
-}
-
-static void async_read_callback(void *refcon, IOReturn result, void *arg0) {
-    async_read_state_t *st = (async_read_state_t *)refcon;
-    st->result = result;
-    st->bytes_read = (uint32_t)(uintptr_t)arg0;
-    st->completed = true;
-}
-
-static void send_rumble_packet(
-    IOUSBInterfaceInterface300 **intf,
-    uint8_t out_pipe,
-    uint8_t *seq,
-    uint8_t left,
-    uint8_t right,
-    uint8_t dur_10ms
-) {
-    if (!intf || out_pipe == 0) {
-        return;
-    }
-    uint8_t pkt[13] = {
-        0x09, 0x00, (*seq)++, 0x09,
-        0x00, 0x0f, 0x00, 0x00,
-        left, right, dur_10ms, 0x00, 0x00
-    };
-    IOReturn kr = (*intf)->WritePipe(intf, out_pipe, pkt, sizeof(pkt));
-    if (kr == kIOUSBPipeStalled) {
-        (*intf)->ClearPipeStallBothEnds(intf, out_pipe);
-    }
-}
-
-static void handle_gip_packet(bridge_ctx_t *ctx, const uint8_t *buf, uint32_t len) {
-    if (!buf || len == 0) {
-        return;
-    }
-
-    uint8_t cmd = buf[0];
-    if (cmd != 0x20 && cmd != 0x07) {
-        return;
-    }
-
-    bool changed = false;
-    gamepad_state_t next_snap;
-
-    pthread_mutex_lock(&ctx->lock);
-    gamepad_state_t prev = ctx->state;
-    gamepad_state_t *cur = &ctx->state;
-
-    if (cmd == 0x20 && len >= 18) {
-        uint8_t b1 = buf[4];
-        uint8_t b2 = buf[5];
-        uint16_t lt = read_u16_le(buf + 6);
-        uint16_t rt = read_u16_le(buf + 8);
-        int16_t lx = read_i16_le(buf + 10);
-        int16_t ly = read_i16_le(buf + 12);
-        int16_t rx = read_i16_le(buf + 14);
-        int16_t ry = read_i16_le(buf + 16);
-
-        double dz = ctx->opts.deadzone;
-        double nlx = normalize_stick_axis(lx, dz);
-        double nly = normalize_stick_axis(ly, dz);
-        double nrx = normalize_stick_axis(rx, dz);
-        double nry = normalize_stick_axis(ry, dz);
-        if (ctx->opts.invert_y) {
-            nly = clean_zero(-nly);
-            nry = clean_zero(-nry);
-        }
-
-        cur->axes[0] = nlx;
-        cur->axes[1] = nly;
-        cur->axes[2] = nrx;
-        cur->axes[3] = nry;
-
-        cur->buttons[0]  = (b1 & 0x10u) ? 1.0 : 0.0; /* A */
-        cur->buttons[1]  = (b1 & 0x20u) ? 1.0 : 0.0; /* B */
-        cur->buttons[2]  = (b1 & 0x40u) ? 1.0 : 0.0; /* X */
-        cur->buttons[3]  = (b1 & 0x80u) ? 1.0 : 0.0; /* Y */
-        cur->buttons[4]  = (b2 & 0x10u) ? 1.0 : 0.0; /* LB */
-        cur->buttons[5]  = (b2 & 0x20u) ? 1.0 : 0.0; /* RB */
-        cur->buttons[6]  = normalize_trigger(lt);    /* LT */
-        cur->buttons[7]  = normalize_trigger(rt);    /* RT */
-        cur->buttons[8]  = (b1 & 0x08u) ? 1.0 : 0.0; /* View */
-        cur->buttons[9]  = (b1 & 0x04u) ? 1.0 : 0.0; /* Menu */
-        cur->buttons[10] = (b2 & 0x40u) ? 1.0 : 0.0; /* LS */
-        cur->buttons[11] = (b2 & 0x80u) ? 1.0 : 0.0; /* RS */
-        cur->buttons[12] = (b2 & 0x01u) ? 1.0 : 0.0; /* Up */
-        cur->buttons[13] = (b2 & 0x02u) ? 1.0 : 0.0; /* Down */
-        cur->buttons[14] = (b2 & 0x04u) ? 1.0 : 0.0; /* Left */
-        cur->buttons[15] = (b2 & 0x08u) ? 1.0 : 0.0; /* Right */
-
-        cur->share_raw = (len > 18) && ((buf[18] & 0x01u) != 0);
-        cur->buttons[17] = cur->share_raw ? 1.0 : 0.0;
-        cur->buttons[16] = (cur->guide_raw || (ctx->opts.share_as_guide && cur->share_raw))
-                               ? 1.0
-                               : 0.0;
-    } else if (cmd == 0x07 && len >= 5) {
-        cur->guide_raw = (buf[4] & 0x01u) != 0;
-        cur->buttons[16] = (cur->guide_raw || (ctx->opts.share_as_guide && cur->share_raw))
-                               ? 1.0
-                               : 0.0;
-    }
-
-    if (!gamepad_states_equal(&prev, cur)) {
-        ctx->state_dirty = true;
-        changed = true;
-        next_snap = *cur;
-    }
-    pthread_mutex_unlock(&ctx->lock);
-
-    if (changed) {
-        ws_server_wake(ctx->ws);
-        if (ctx->opts.verbose) {
-            printf("[usb] axes=[%.2f,%.2f,%.2f,%.2f] LT=%.2f RT=%.2f A=%d B=%d X=%d Y=%d Guide=%d Share=%d\n",
-                   next_snap.axes[0], next_snap.axes[1], next_snap.axes[2], next_snap.axes[3],
-                   next_snap.buttons[6], next_snap.buttons[7],
-                   (int)next_snap.buttons[0], (int)next_snap.buttons[1],
-                   (int)next_snap.buttons[2], (int)next_snap.buttons[3],
-                   (int)next_snap.buttons[16], (int)next_snap.buttons[17]);
-            fflush(stdout);
-        }
-    }
-}
-
-static void set_disconnected_state(bridge_ctx_t *ctx) {
-    bool was_connected = false;
-    pthread_mutex_lock(&ctx->lock);
-    was_connected = ctx->state.connected;
-    memset(&ctx->state, 0, sizeof(ctx->state));
-    ctx->state.connected = false;
-    ctx->rumble.pending = false;
-    if (was_connected) {
-        ctx->state_dirty = true;
-    }
-    pthread_mutex_unlock(&ctx->lock);
-
-    if (was_connected) {
-        ws_server_wake(ctx->ws);
-    }
-}
-
-static void sleep_interruptible_ms(int total_ms) {
-    int elapsed = 0;
-    while (!g_stop_requested && elapsed < total_ms) {
-        int step = (total_ms - elapsed > 100) ? 100 : (total_ms - elapsed);
-        usleep((useconds_t)step * 1000u);
-        elapsed += step;
-    }
-}
-
-static bool run_usb_session(bridge_ctx_t *ctx) {
-    usb_device_info_t info;
-    io_service_t dev_service = find_target_device(&ctx->opts, &info);
-    if (dev_service == IO_OBJECT_NULL) {
-        return false;
-    }
-
-    IOUSBDeviceInterface320 **dev = NULL;
-    IOUSBInterfaceInterface300 **selected_intf = NULL;
-    CFRunLoopSourceRef async_source = NULL;
-    bool dev_open = false;
-    bool intf_open = false;
-    uint8_t in_pipe = 0;
-    uint16_t in_max_pkt = 64;
-    uint8_t out_pipe = 0;
-    uint8_t rumble_seq = 0;
-
-    IOReturn kr = create_usb_device_interface(dev_service, &dev);
-    IOObjectRelease(dev_service);
-    if (kr != kIOReturnSuccess || !dev) {
-        return false;
-    }
-
-    if (ctx->opts.force_seize) {
-        kr = (*dev)->USBDeviceOpenSeize(dev);
-    } else {
-        kr = (*dev)->USBDeviceOpen(dev);
-        if (kr == kIOReturnExclusiveAccess) {
-            kr = (*dev)->USBDeviceOpenSeize(dev);
-        }
-    }
-    if (kr != kIOReturnSuccess) {
-        if (ctx->opts.verbose) {
-            fprintf(stderr, "[usb] No se pudo abrir dispositivo 0x%04x:0x%04x (0x%08x)\n",
-                    info.id_vendor, info.id_product, (unsigned int)kr);
-        }
-        goto cleanup;
-    }
-    dev_open = true;
-
-    UInt8 config_val = 0;
-    if ((*dev)->GetConfiguration(dev, &config_val) == kIOReturnSuccess && config_val == 0) {
-        UInt8 target_cfg = 1;
-        IOUSBConfigurationDescriptorPtr cfg_desc = NULL;
-        if ((*dev)->GetConfigurationDescriptorPtr(dev, 0, &cfg_desc) == kIOReturnSuccess && cfg_desc) {
-            target_cfg = cfg_desc->bConfigurationValue;
-        }
-        kr = (*dev)->SetConfiguration(dev, target_cfg);
-        if (kr != kIOReturnSuccess) {
-            if (ctx->opts.verbose) {
-                fprintf(stderr, "[usb] SetConfiguration(%u) fallo (0x%08x)\n",
-                        target_cfg, (unsigned int)kr);
-            }
-            goto cleanup;
-        }
-        usleep(100000);
-    }
-
-    IOUSBFindInterfaceRequest req;
-    req.bInterfaceClass = kIOUSBFindInterfaceDontCare;
-    req.bInterfaceSubClass = kIOUSBFindInterfaceDontCare;
-    req.bInterfaceProtocol = kIOUSBFindInterfaceDontCare;
-    req.bAlternateSetting = kIOUSBFindInterfaceDontCare;
-
-    io_iterator_t intf_iter = IO_OBJECT_NULL;
-    kr = (*dev)->CreateInterfaceIterator(dev, &req, &intf_iter);
-    if (kr != kIOReturnSuccess) {
-        goto cleanup;
-    }
-
-    int best_score = -1;
-    io_service_t intf_service = IO_OBJECT_NULL;
-    while ((intf_service = IOIteratorNext(intf_iter)) != IO_OBJECT_NULL) {
-        IOUSBInterfaceInterface300 **cand = NULL;
-        IOReturn ikr = create_usb_interface_interface(intf_service, &cand);
-        IOObjectRelease(intf_service);
-        if (ikr != kIOReturnSuccess || !cand) {
-            continue;
-        }
-
-        UInt8 icls = 0, isub = 0, ipro = 0;
-        (*cand)->GetInterfaceClass(cand, &icls);
-        (*cand)->GetInterfaceSubClass(cand, &isub);
-        (*cand)->GetInterfaceProtocol(cand, &ipro);
-
-        int score = 0;
-        if (icls == GIP_CLASS && isub == GIP_SUBCLASS && ipro == GIP_PROTOCOL) {
-            score = 100;
-        } else if (icls == GIP_CLASS) {
-            score = 50;
-        } else {
-            (*cand)->Release(cand);
-            continue;
-        }
-
-        if (open_interface_auto(cand, ctx->opts.force_seize) != kIOReturnSuccess) {
-            (*cand)->Release(cand);
-            continue;
-        }
-
-        uint8_t cand_in = 0, cand_out = 0;
-        uint16_t cand_in_max = 64;
-        find_interrupt_pipes(cand, &cand_in, &cand_in_max, &cand_out);
-        if (cand_in != 0 && cand_out != 0) {
-            score += 20;
-        } else if (cand_in != 0) {
-            score += 10;
-        }
-
-        if (cand_in != 0 && score > best_score) {
-            if (selected_intf) {
-                (*selected_intf)->USBInterfaceClose(selected_intf);
-                (*selected_intf)->Release(selected_intf);
-            }
-            selected_intf = cand;
-            intf_open = true;
-            best_score = score;
-            in_pipe = cand_in;
-            in_max_pkt = cand_in_max;
-            out_pipe = cand_out;
-        } else {
-            (*cand)->USBInterfaceClose(cand);
-            (*cand)->Release(cand);
-        }
-    }
-    IOObjectRelease(intf_iter);
-
-    if (!selected_intf || !intf_open || in_pipe == 0) {
-        goto cleanup;
-    }
-
-    /* Enviar paquete GIP Power On */
-    if (out_pipe != 0) {
-        uint8_t gip_power_on[5] = {0x05, 0x20, 0x00, 0x01, 0x00};
-        IOReturn wkr = (*selected_intf)->WritePipe(selected_intf, out_pipe, gip_power_on, sizeof(gip_power_on));
-        if (wkr == kIOUSBPipeStalled) {
-            (*selected_intf)->ClearPipeStallBothEnds(selected_intf, out_pipe);
-        }
-    }
-
-    kr = (*selected_intf)->CreateInterfaceAsyncEventSource(selected_intf, &async_source);
-    if (kr != kIOReturnSuccess || !async_source) {
-        goto cleanup;
-    }
-
-    CFRunLoopRef rl = CFRunLoopGetCurrent();
-    CFRunLoopAddSource(rl, async_source, kCFRunLoopDefaultMode);
-
-    pthread_mutex_lock(&ctx->lock);
-    memset(&ctx->state, 0, sizeof(ctx->state));
-    ctx->state.connected = true;
-    snprintf(ctx->state.device_name, sizeof(ctx->state.device_name), "%s", info.product);
-    ctx->state.vid = info.id_vendor;
-    ctx->state.pid = info.id_product;
-    ctx->state_dirty = true;
-    ctx->usb_runloop = rl;
-    pthread_mutex_unlock(&ctx->lock);
-
-    ws_server_wake(ctx->ws);
-
-    printf("[usb] Control conectado: %s (0x%04x:0x%04x, IN=pipe %u, OUT=pipe %u)\n",
-           info.product, info.id_vendor, info.id_product, in_pipe, out_pipe);
-    fflush(stdout);
-
-    uint32_t read_size = (in_max_pkt > 0 && in_max_pkt <= MAX_USB_PACKET_SIZE) ? in_max_pkt : 64;
-    if (read_size < 64) {
-        read_size = 64;
-    }
-    uint8_t buf[MAX_USB_PACKET_SIZE];
-    async_read_state_t async_st;
-    memset(&async_st, 0, sizeof(async_st));
-    bool async_pending = false;
-
-    while (!g_stop_requested) {
-        /* Procesar vibracion pendiente si llego por WebSocket */
-        rumble_cmd_t rcmd;
-        memset(&rcmd, 0, sizeof(rcmd));
-        pthread_mutex_lock(&ctx->lock);
-        if (ctx->rumble.pending) {
-            rcmd = ctx->rumble;
-            ctx->rumble.pending = false;
-        }
-        pthread_mutex_unlock(&ctx->lock);
-
-        if (rcmd.pending && out_pipe != 0) {
-            send_rumble_packet(selected_intf, out_pipe, &rumble_seq, rcmd.left, rcmd.right, rcmd.duration_10ms);
-        }
-
-        if (!async_pending) {
-            memset(&async_st, 0, sizeof(async_st));
-            memset(buf, 0, read_size);
-            kr = (*selected_intf)->ReadPipeAsync(
-                selected_intf, in_pipe, buf, read_size, async_read_callback, &async_st
-            );
-            if (kr != kIOReturnSuccess) {
-                if (kr == kIOUSBPipeStalled) {
-                    (*selected_intf)->ClearPipeStallBothEnds(selected_intf, in_pipe);
-                    continue;
-                }
-                break;
-            }
-            async_pending = true;
-        }
-
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, USB_RUNLOOP_SLICE_SEC, true);
-
-        if (async_st.completed) {
-            async_pending = false;
-            if (async_st.result == kIOReturnSuccess) {
-                handle_gip_packet(ctx, buf, async_st.bytes_read);
-            } else if (async_st.result == kIOReturnAborted) {
-                if (g_stop_requested) {
-                    break;
-                }
-            } else if (async_st.result == kIOUSBPipeStalled) {
-                (*selected_intf)->ClearPipeStallBothEnds(selected_intf, in_pipe);
-            } else {
-                break;
-            }
-        }
-    }
-
-    /* Apagar vibracion antes de cerrar */
-    if (out_pipe != 0) {
-        send_rumble_packet(selected_intf, out_pipe, &rumble_seq, 0, 0, 0);
-    }
-
-    pthread_mutex_lock(&ctx->lock);
-    ctx->usb_runloop = NULL;
-    pthread_mutex_unlock(&ctx->lock);
-
-    if (!g_stop_requested) {
-        printf("[usb] Control desconectado (%s). Esperando reconexion...\n", info.product);
-        fflush(stdout);
-    }
-
-cleanup:
-    if (selected_intf) {
-        if (intf_open) {
-            if (in_pipe != 0) {
-                (*selected_intf)->AbortPipe(selected_intf, in_pipe);
-            }
-            if (out_pipe != 0) {
-                (*selected_intf)->AbortPipe(selected_intf, out_pipe);
-            }
-            if (async_source) {
-                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
-                CFRunLoopRemoveSource(CFRunLoopGetCurrent(), async_source, kCFRunLoopDefaultMode);
-                CFRelease(async_source);
-            }
-            (*selected_intf)->USBInterfaceClose(selected_intf);
-        }
-        (*selected_intf)->Release(selected_intf);
-    }
-    if (dev) {
-        if (dev_open) {
-            (*dev)->USBDeviceClose(dev);
-        }
-        (*dev)->Release(dev);
-    }
-
-    set_disconnected_state(ctx);
-    return true;
-}
-
-static void *usb_thread_main(void *arg) {
-    bridge_ctx_t *ctx = (bridge_ctx_t *)arg;
-    bool announced_waiting = false;
-
-    while (!g_stop_requested) {
-        bool had_device = run_usb_session(ctx);
-        if (g_stop_requested) {
-            break;
-        }
-        if (!had_device && !announced_waiting) {
-            printf("[usb] Esperando control Xbox/PowerA (reintentando cada 1s)...\n");
-            fflush(stdout);
-            announced_waiting = true;
-        } else if (had_device) {
-            announced_waiting = false;
-        }
-        sleep_interruptible_ms(RECONNECT_INTERVAL_MS);
-    }
-
-    return NULL;
-}
-
 /* ==================== CLI ==================== */
+
+static const char *keys_mode_name(bridge_keys_mode_t m) {
+    switch (m) {
+        case KEYS_MODE_AUTO:   return "auto";
+        case KEYS_MODE_ALWAYS: return "always";
+        default:               return "off";
+    }
+}
 
 static void print_usage(const char *prog) {
     printf("Uso: %s [opciones]\n\n", prog);
-    printf("Puente nativo USB (IOKit GIP) -> WebSocket (W3C Gamepad) para controles PowerA/Xbox.\n\n");
-    printf("Opciones:\n");
-    printf("  --port <num>          Puerto TCP en 127.0.0.1 (por defecto %u; 0 = efimero).\n",
+    printf("Puente unificado USB (IOKit GIP) -> WebSocket (W3C Gamepad) + teclado/raton (CGEvent).\n\n");
+    printf("Opciones WebSocket / USB:\n");
+    printf("  --port <num>             Puerto TCP en 127.0.0.1 (por defecto %u; 0 = efimero).\n",
            WS_DEFAULT_PORT);
-    printf("  --deadzone <0.0..0.4> Zona muerta suavizada para sticks (por defecto 0.10).\n");
-    printf("  --vid <hex>           Filtra por idVendor (ej. 0x20d6).\n");
-    printf("  --pid <hex>           Filtra por idProduct (ej. 0x200a).\n");
-    printf("  --seize               Usa USBDeviceOpenSeize / USBInterfaceOpenSeize.\n");
-    printf("  --no-invert-y         No invierte los ejes Y (por defecto Y se invierte a W3C).\n");
-    printf("  --share-as-guide      Mapea el boton Share tambien al indice 16 (Guide).\n");
-    printf("  --verbose             Muestra logs de conexiones, rumble y cambios de estado.\n");
-    printf("  -h, --help            Muestra esta ayuda.\n");
+    printf("  --deadzone <0.0..0.4>    Zona muerta suavizada para sticks (por defecto 0.10).\n");
+    printf("  --vid <hex>              Filtra por idVendor (ej. 0x20d6).\n");
+    printf("  --pid <hex>              Filtra por idProduct (ej. 0x200a).\n");
+    printf("  --seize                  Usa USBDeviceOpenSeize / USBInterfaceOpenSeize.\n");
+    printf("  --no-invert-y            No invierte los ejes Y (por defecto Y se invierte a W3C).\n");
+    printf("  --share-as-guide         Mapea el boton Share tambien al indice 16 (Guide).\n");
+    printf("  --verbose                Muestra logs de conexiones, rumble y cambios de estado.\n\n");
+    printf("Opciones apps nativas (un solo dueno USB):\n");
+    printf("  --keys-profile <ruta>    Activa mapeo CGEvent con perfil JSON (implica --keys-mode auto).\n");
+    printf("  --keys-mode <auto|always|off>\n");
+    printf("                           auto: pausa CGEvent en navegador con WebSocket conectado.\n");
+    printf("                           always: emite CGEvent siempre en paralelo al WebSocket.\n");
+    printf("                           off: solo WebSocket (por defecto sin --keys-profile).\n");
+    printf("  --keys-sensitivity <n>   Sobrescribe sensibilidad de sticks mouse/scroll (0.1..200).\n");
+    printf("  --keys-dry-run           Imprime eventos CGEvent por stdout sin requerir Accesibilidad.\n");
+    printf("  --prompt-accessibility   Abre el dialogo de Accesibilidad si falta permiso.\n");
+    printf("  -h, --help               Muestra esta ayuda.\n");
 }
 
 static bool parse_u16_arg(const char *str, uint16_t *out) {
@@ -1086,12 +438,39 @@ static bool parse_u16_arg(const char *str, uint16_t *out) {
     return true;
 }
 
+static bool parse_double_range(const char *str, double min_v, double max_v, double *out) {
+    if (!str || !*str) return false;
+    char *end = NULL;
+    double v = strtod(str, &end);
+    if (!end || *end != '\0' || !isfinite(v) || v < min_v || v > max_v) return false;
+    *out = v;
+    return true;
+}
+
+static bool parse_keys_mode(const char *str, bridge_keys_mode_t *out) {
+    if (!str) return false;
+    if (strcasecmp(str, "auto") == 0) {
+        *out = KEYS_MODE_AUTO;
+        return true;
+    }
+    if (strcasecmp(str, "always") == 0) {
+        *out = KEYS_MODE_ALWAYS;
+        return true;
+    }
+    if (strcasecmp(str, "off") == 0) {
+        *out = KEYS_MODE_OFF;
+        return true;
+    }
+    return false;
+}
+
 int main(int argc, char **argv) {
     bridge_opts_t opts;
     memset(&opts, 0, sizeof(opts));
     opts.port = WS_DEFAULT_PORT;
     opts.deadzone = 0.10;
     opts.invert_y = true;
+    opts.keys_mode = KEYS_MODE_OFF;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--port") == 0) {
@@ -1100,17 +479,10 @@ int main(int argc, char **argv) {
                 return 2;
             }
         } else if (strcmp(argv[i], "--deadzone") == 0) {
-            if (i + 1 >= argc) {
-                fprintf(stderr, "Error: --deadzone requiere un valor entre 0.0 y 0.4.\n");
-                return 2;
-            }
-            char *end = NULL;
-            double dz = strtod(argv[++i], &end);
-            if (!end || *end != '\0' || !isfinite(dz) || dz < 0.0 || dz > 0.4) {
+            if (i + 1 >= argc || !parse_double_range(argv[++i], 0.0, 0.4, &opts.deadzone)) {
                 fprintf(stderr, "Error: --deadzone debe estar entre 0.0 y 0.4.\n");
                 return 2;
             }
-            opts.deadzone = dz;
         } else if (strcmp(argv[i], "--vid") == 0) {
             if (i + 1 >= argc || !parse_u16_arg(argv[++i], &opts.vid)) {
                 fprintf(stderr, "Error: --vid requiere un valor hex/entero de 16 bits (ej. 0x20d6).\n");
@@ -1131,6 +503,28 @@ int main(int argc, char **argv) {
             opts.share_as_guide = true;
         } else if (strcmp(argv[i], "--verbose") == 0) {
             opts.verbose = true;
+        } else if (strcmp(argv[i], "--keys-profile") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "Error: --keys-profile requiere una ruta.\n");
+                return 2;
+            }
+            opts.keys_profile_path = argv[++i];
+        } else if (strcmp(argv[i], "--keys-mode") == 0) {
+            if (i + 1 >= argc || !parse_keys_mode(argv[++i], &opts.keys_mode)) {
+                fprintf(stderr, "Error: --keys-mode debe ser 'auto', 'always' o 'off'.\n");
+                return 2;
+            }
+            opts.has_keys_mode = true;
+        } else if (strcmp(argv[i], "--keys-sensitivity") == 0) {
+            if (i + 1 >= argc || !parse_double_range(argv[++i], 0.1, 200.0, &opts.keys_sensitivity)) {
+                fprintf(stderr, "Error: --keys-sensitivity debe estar entre 0.1 y 200.0.\n");
+                return 2;
+            }
+            opts.has_keys_sensitivity = true;
+        } else if (strcmp(argv[i], "--keys-dry-run") == 0) {
+            opts.keys_dry_run = true;
+        } else if (strcmp(argv[i], "--prompt-accessibility") == 0) {
+            opts.prompt_accessibility = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             print_usage(argv[0]);
             return 0;
@@ -1138,6 +532,39 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Error: opcion desconocida '%s'\n\n", argv[i]);
             print_usage(argv[0]);
             return 2;
+        }
+    }
+
+    if (opts.keys_profile_path && !opts.has_keys_mode) {
+        opts.keys_mode = KEYS_MODE_AUTO;
+    }
+
+    bool keys_enabled = (opts.keys_profile_path != NULL && opts.keys_mode != KEYS_MODE_OFF);
+    keymap_profile_t keys_profile;
+    memset(&keys_profile, 0, sizeof(keys_profile));
+
+    if (keys_enabled) {
+        char err[256];
+        if (!keymap_profile_load_file(opts.keys_profile_path, &keys_profile, err, sizeof(err))) {
+            fprintf(stderr, "Error cargando perfil '%s': %s\n", opts.keys_profile_path, err);
+            return 1;
+        }
+        if (opts.has_keys_sensitivity) {
+            if (keys_profile.left_stick.mode == KEYMAP_STICK_MOUSE ||
+                keys_profile.left_stick.mode == KEYMAP_STICK_SCROLL) {
+                keys_profile.left_stick.sensitivity = opts.keys_sensitivity;
+            }
+            if (keys_profile.right_stick.mode == KEYMAP_STICK_MOUSE ||
+                keys_profile.right_stick.mode == KEYMAP_STICK_SCROLL) {
+                keys_profile.right_stick.sensitivity = opts.keys_sensitivity;
+            }
+        }
+        if (!opts.keys_dry_run && !cg_is_accessibility_trusted(opts.prompt_accessibility)) {
+            fprintf(stderr,
+                    "[aviso] Este proceso no tiene permiso de Accesibilidad en macOS.\n"
+                    "        Abre: Ajustes del Sistema -> Privacidad y seguridad -> Accesibilidad\n"
+                    "        y activa la app de terminal que ejecuta powera_bridge.\n"
+                    "        (Puedes probar sin permisos usando --keys-dry-run.)\n\n");
         }
     }
 
@@ -1167,15 +594,49 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    cg_macos_emitter_t *mac_em = NULL;
+    cg_mapper_t mapper;
+    memset(&mapper, 0, sizeof(mapper));
+
+    if (keys_enabled) {
+        cg_emitter_t em;
+        memset(&em, 0, sizeof(em));
+        if (opts.keys_dry_run) {
+            em.send_key = dry_run_send_key;
+            em.send_mouse_button = dry_run_send_mouse_button;
+            em.send_mouse_move = dry_run_send_mouse_move;
+            em.send_scroll = dry_run_send_scroll;
+        } else {
+            mac_em = cg_macos_emitter_create();
+            if (!mac_em) {
+                fprintf(stderr, "Error: no se pudo crear emisor CGEvent.\n");
+                ws_server_destroy(ctx.ws);
+                pthread_mutex_destroy(&ctx.lock);
+                return 1;
+            }
+            em = cg_macos_emitter_as_emitter(mac_em);
+        }
+        cg_mapper_init(&mapper, &keys_profile, &em);
+    }
+
     uint16_t bound_port = ws_server_port(ctx.ws);
     printf("============================================================\n");
-    printf(" PowerA Mac Adapter - Puente USB -> WebSocket\n");
+    printf(" PowerA Mac Adapter - Puente Unificado USB\n");
     printf("------------------------------------------------------------\n");
     printf(" WebSocket   : ws://127.0.0.1:%u\n", bound_port);
     printf(" Deadzone    : %.2f | Invertir Y: %s | Share->Guide: %s\n",
            opts.deadzone,
            opts.invert_y ? "si" : "no",
            opts.share_as_guide ? "si" : "no");
+    if (keys_enabled) {
+        printf(" CGEvent     : %s | Perfil: %s (%s)%s\n",
+               keys_mode_name(opts.keys_mode),
+               keys_profile.name,
+               opts.keys_profile_path,
+               opts.keys_dry_run ? " [dry-run]" : "");
+    } else {
+        printf(" CGEvent     : off (usa --keys-profile <ruta> para apps nativas)\n");
+    }
     if (opts.has_vid || opts.has_pid) {
         char vid_str[16] = "cualquiera";
         char pid_str[16] = "cualquiera";
@@ -1189,36 +650,56 @@ int main(int argc, char **argv) {
     printf("============================================================\n");
     fflush(stdout);
 
-    pthread_t usb_thread;
-    if (pthread_create(&usb_thread, NULL, usb_thread_main, &ctx) != 0) {
-        fprintf(stderr, "Error: no se pudo crear hilo USB.\n");
+    gip_usb_opts_t usb_opts;
+    memset(&usb_opts, 0, sizeof(usb_opts));
+    usb_opts.deadzone = opts.deadzone;
+    usb_opts.has_vid = opts.has_vid;
+    usb_opts.has_pid = opts.has_pid;
+    usb_opts.vid = opts.vid;
+    usb_opts.pid = opts.pid;
+    usb_opts.force_seize = opts.force_seize;
+    usb_opts.invert_y = opts.invert_y;
+    usb_opts.share_as_guide = opts.share_as_guide;
+    usb_opts.verbose = opts.verbose;
+
+    ctx.usb = gip_usb_start(&usb_opts, on_usb_state, &ctx);
+    if (!ctx.usb) {
+        fprintf(stderr, "Error: no se pudo iniciar el lector USB GIP.\n");
+        cg_macos_emitter_destroy(mac_em);
         ws_server_destroy(ctx.ws);
         pthread_mutex_destroy(&ctx.lock);
         return 1;
     }
 
     int64_t last_broadcast_ms = monotonic_ms();
+    int64_t last_focus_poll_ms = 0;
+    bool frontmost_is_browser = false;
+    char front_bundle[256] = "";
+    char front_app[256] = "";
+    bool keys_active = false;
+    bool focus_initialized = false;
     char json_buf[1024];
 
+    int poll_timeout = keys_enabled ? KEYS_POLL_TIMEOUT_MS : WS_ONLY_POLL_TIMEOUT_MS;
+
     while (!g_stop_requested) {
-        int rc = ws_server_poll(ctx.ws, 100);
+        int rc = ws_server_poll(ctx.ws, poll_timeout);
         if (rc < 0) {
             break;
         }
 
         int64_t now = monotonic_ms();
         bool should_broadcast = false;
-        gamepad_state_t snap;
+        gip_gamepad_state_t snap;
 
         pthread_mutex_lock(&ctx.lock);
+        snap = ctx.state;
         if (ctx.state_dirty) {
             ctx.state_dirty = false;
             should_broadcast = true;
-            snap = ctx.state;
         } else if (now - last_broadcast_ms >= HEARTBEAT_INTERVAL_MS &&
                    ws_server_client_count(ctx.ws) > 0) {
             should_broadcast = true;
-            snap = ctx.state;
         }
         pthread_mutex_unlock(&ctx.lock);
 
@@ -1229,25 +710,53 @@ int main(int argc, char **argv) {
             }
             last_broadcast_ms = now;
         }
+
+        if (keys_enabled) {
+            if (!focus_initialized || now - last_focus_poll_ms >= FOCUS_POLL_INTERVAL_MS) {
+                (void)macos_focus_get_frontmost(
+                    front_bundle, sizeof(front_bundle), front_app, sizeof(front_app)
+                );
+                frontmost_is_browser = macos_is_chromium_browser(front_bundle, front_app);
+                last_focus_poll_ms = now;
+            }
+
+            int ws_clients = ws_server_client_count(ctx.ws);
+            bool want_keys = bridge_should_run_keys(opts.keys_mode, ws_clients, frontmost_is_browser);
+
+            if (!focus_initialized || want_keys != keys_active) {
+                const char *app_label = front_app[0] ? front_app : (front_bundle[0] ? front_bundle : "app");
+                if (!want_keys) {
+                    if (keys_active) {
+                        cg_mapper_release_all(&mapper);
+                    }
+                    printf("[mode] Foco en navegador (%s) + WebSocket activo -> modo Gamepad WebSocket (teclado/raton pausado)\n",
+                           app_label);
+                } else {
+                    printf("[mode] Foco en app nativa (%s) -> modo teclado/raton CGEvent activo (%s)\n",
+                           app_label, keys_profile.name);
+                }
+                fflush(stdout);
+                keys_active = want_keys;
+                focus_initialized = true;
+            }
+
+            if (keys_active) {
+                cg_mapper_tick(&mapper, &snap);
+            }
+        }
     }
 
     printf("\nDeteniendo powera_bridge...\n");
     fflush(stdout);
 
-    /* Despertar hilo USB para cierre inmediato */
-    pthread_mutex_lock(&ctx.lock);
-    CFRunLoopRef rl = ctx.usb_runloop;
-    if (rl) {
-        CFRetain(rl);
+    if (keys_enabled) {
+        cg_mapper_release_all(&mapper);
     }
-    pthread_mutex_unlock(&ctx.lock);
-    if (rl) {
-        CFRunLoopStop(rl);
-        CFRelease(rl);
-    }
-
-    pthread_join(usb_thread, NULL);
+    gip_usb_stop(ctx.usb);
+    ctx.usb = NULL;
     ws_server_destroy(ctx.ws);
+    ctx.ws = NULL;
+    cg_macos_emitter_destroy(mac_em);
     pthread_mutex_destroy(&ctx.lock);
 
     printf("powera_bridge detenido limpiamente.\n");

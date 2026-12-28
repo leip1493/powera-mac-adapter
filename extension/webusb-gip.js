@@ -107,11 +107,12 @@
     let hint = "";
     if (
       stage === "open" ||
+      stage === "selectConfiguration" ||
       stage === "claimInterface" ||
-      /claim|open|busy|in use|access/i.test(`${name} ${message}`)
+      /claim|open|busy|in use|access|configuration/i.test(`${name} ${message}`)
     ) {
       hint =
-        " (Si powera_bridge o alguna otra app esta usando el control, cierralo con Ctrl+C y reintenta.)";
+        ' (Si powera_bridge o powera_keys esta usando el control, cambia la extension a modo "Bridge WebSocket" o cierra esa app con Ctrl+C y reintenta.)';
     }
     return `${name}: ${message}${hint}`;
   }
