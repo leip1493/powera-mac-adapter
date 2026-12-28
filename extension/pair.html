@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Autorizar control USB — PowerA MacAdapter</title>
+  <style>
+    @layer tokens, base, components;
+
+    @layer tokens {
+      :root {
+        color-scheme: dark;
+        --bg-canvas: #0b1120;
+        --bg-surface: #111b2e;
+        --bg-elevated: #192640;
+        --bg-input: #0e1627;
+        --border-subtle: #283a5c;
+        --border-strong: #415d8f;
+        --text-primary: #f1f5f9;
+        --text-secondary: #9fb2cc;
+        --accent: #38bdf8;
+        --accent-text: #06131f;
+        --status-on-bg: #0f2f22;
+        --status-on-fg: #4ade80;
+        --status-on-border: #1e6b48;
+        --status-wait-bg: #32240d;
+        --status-wait-fg: #fbbf24;
+        --status-wait-border: #825c16;
+        --danger-bg: #36151c;
+        --danger-fg: #fca5a5;
+        --danger-border: #ef4444;
+        --focus-ring: #7dd3fc;
+        --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+    }
+
+    @layer base {
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-block-size: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background-color: var(--bg-canvas);
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      h1, h2, p, ul {
+        margin: 0;
+      }
+
+      code {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      button:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
+      }
+    }
+
+    @layer components {
+      .panel {
+        inline-size: min(560px, 100%);
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: 14px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .header img {
+        border-radius: 8px;
+        display: block;
+      }
+
+      .header h1 {
+        font-size: 20px;
+        letter-spacing: -0.01em;
+      }
+
+      .subtitle {
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .section {
+        background-color: var(--bg-input);
+        border: 1px solid var(--border-subtle);
+        border-radius: 10px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .section h2 {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-secondary);
+      }
+
+      .device-list {
+        list-style: none;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .device-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-surface);
+        font-size: 13px;
+      }
+
+      .device-empty {
+        color: var(--text-secondary);
+        font-size: 13px;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .btn {
+        min-block-size: 40px;
+        padding-inline: 16px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        flex: 1 1 240px;
+        background-color: var(--accent);
+        color: var(--accent-text);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background-color: #7dd3fc;
+      }
+
+      .btn-secondary {
+        background-color: var(--bg-elevated);
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background-color: #24375a;
+      }
+
+      .btn-danger {
+        background-color: var(--danger-bg);
+        border-color: var(--danger-border);
+        color: var(--danger-fg);
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background-color: #4c1d27;
+      }
+
+      .status-box {
+        border-radius: 10px;
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-elevated);
+        padding: 12px 14px;
+        font-size: 13px;
+      }
+
+      .status-box[hidden] {
+        display: none;
+      }
+
+      .status-box.ok {
+        border-color: var(--status-on-border);
+        background-color: var(--status-on-bg);
+        color: var(--status-on-fg);
+      }
+
+      .status-box.warn {
+        border-color: var(--status-wait-border);
+        background-color: var(--status-wait-bg);
+        color: var(--status-wait-fg);
+      }
+
+      .status-box.err {
+        border-color: var(--danger-border);
+        background-color: var(--danger-bg);
+        color: var(--danger-fg);
+      }
+
+      .hint {
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <header class="header">
+      <img src="icons/icon48.png" alt="" width="36" height="36">
+      <div>
+        <h1>Autorizar control PowerA por USB</h1>
+        <p class="subtitle">Modo WebUSB directo en Microsoft Edge / Chrome — sin servidor local</p>
+      </div>
+    </header>
+
+    <section class="section" aria-labelledby="devices-title">
+      <h2 id="devices-title">Dispositivos autorizados actualmente</h2>
+      <ul id="device-list" class="device-list">
+        <li class="device-empty">Buscando dispositivos autorizados...</li>
+      </ul>
+    </section>
+
+    <div class="actions">
+      <button id="select-btn" type="button" class="btn btn-primary">
+        Seleccionar control PowerA por USB
+      </button>
+      <button id="retry-btn" type="button" class="btn btn-secondary">
+        Reintentar conexión
+      </button>
+      <button id="forget-btn" type="button" class="btn btn-danger" disabled>
+        Olvidar autorizados
+      </button>
+    </div>
+
+    <div id="status-box" class="status-box" role="status" aria-live="polite" hidden></div>
+
+    <p class="hint">
+      Solo necesitas autorizar el control una vez. Si antes ejecutaste <code>./build/powera_bridge</code>, ciérralo con <code>Ctrl+C</code> para que el navegador pueda abrir la interfaz USB.
+    </p>
+  </main>
+
+  <script src="pair.js"></script>
+</body>
+</html>

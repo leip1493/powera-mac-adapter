@@ -13,7 +13,7 @@
       <img src="icons/icon48.png" alt="" width="24" height="24" class="brand-icon">
       <div>
         <h1>PowerA MacAdapter</h1>
-        <p class="subtitle">Puente Gamepad API local</p>
+        <p id="header-subtitle" class="subtitle">WebUSB directo sin servidor</p>
       </div>
     </div>
     <span id="overall-badge" class="badge badge-off" aria-live="off">
@@ -27,10 +27,10 @@
       <h2 id="status-heading" class="section-title">Estado de conexión</h2>
       <dl class="status-list">
         <div class="status-item">
-          <dt>Bridge (<code id="bridge-url">ws://127.0.0.1:19876</code>)</dt>
+          <dt id="transport-label">Transporte (<code>WebUSB</code>)</dt>
           <dd id="bridge-status" class="status-pill status-off">
             <span class="status-dot" aria-hidden="true"></span>
-            <span id="bridge-status-text">Desconectado</span>
+            <span id="bridge-status-text">Sin autorizar</span>
           </dd>
         </div>
         <div class="status-item">
@@ -42,6 +42,7 @@
         </div>
       </dl>
       <p id="device-meta" class="device-meta" hidden></p>
+      <p id="transport-error" class="error-msg" hidden></p>
     </section>
 
     <section class="card controls-card" aria-labelledby="controls-heading">
@@ -62,7 +63,67 @@
         >
       </label>
 
-      <form id="port-form" class="port-form" novalidate>
+      <fieldset class="mode-fieldset">
+        <legend class="field-label">Modo de conexión</legend>
+        <div class="mode-segmented" role="radiogroup" aria-label="Modo de conexión">
+          <label class="mode-option">
+            <input type="radio" name="mode" value="webusb" checked>
+            <span>USB directo (sin server)</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="mode" value="websocket">
+            <span>Bridge WebSocket</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div id="webusb-panel" class="sub-panel">
+        <div class="action-row">
+          <button id="authorize-btn" type="button" class="btn btn-primary btn-flex">
+            Autorizar control USB
+          </button>
+          <button id="reconnect-btn" type="button" class="btn btn-secondary">
+            Reconectar
+          </button>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-header">
+            <label for="deadzone-input" class="field-label">Zona muerta (sticks)</label>
+            <span id="deadzone-val" class="coords">10%</span>
+          </div>
+          <input
+            id="deadzone-input"
+            class="range-input"
+            type="range"
+            min="0"
+            max="30"
+            step="1"
+            value="10"
+          >
+        </div>
+
+        <label class="switch-row switch-row-compact" for="share-guide-switch">
+          <span class="switch-copy">
+            <span class="switch-title">Share como botón Guide</span>
+            <span class="switch-desc">Mapea Share también al botón Xbox central</span>
+          </span>
+          <input
+            id="share-guide-switch"
+            class="switch-input"
+            type="checkbox"
+            role="switch"
+            switch
+            checked
+          >
+        </label>
+
+        <p class="field-hint">
+          Sin servidor local. Si tenías <code>powera_bridge</code> abierto, ciérralo con <code>Ctrl+C</code>.
+        </p>
+      </div>
+
+      <form id="port-form" class="port-form" novalidate hidden>
         <label for="port-input" class="field-label">Puerto WebSocket</label>
         <p id="port-hint" class="field-hint">Puerto local de powera_bridge (1024–65535, por defecto 19876).</p>
         <div class="port-input-row">

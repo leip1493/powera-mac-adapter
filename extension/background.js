@@ -1,19 +1,33 @@
 "use strict";
 
+importScripts("webusb-gip.js");
+
 const DEFAULT_PORT = 19876;
+const DEFAULT_DEADZONE = 0.1;
+const DEFAULT_MODE = "webusb";
+const DEFAULT_SHARE_AS_GUIDE = true;
 const RECONNECT_DELAY_MS = 1500;
 const AXIS_COUNT = 4;
 const BUTTON_COUNT = 18;
 
+const { WebUSBGipDriver } = globalThis.PowerAWebUSB;
+
 const config = {
   enabled: true,
+  mode: DEFAULT_MODE,
   port: DEFAULT_PORT,
+  deadzone: DEFAULT_DEADZONE,
+  shareAsGuide: DEFAULT_SHARE_AS_GUIDE,
 };
 
 let ws = null;
 let reconnectTimer = null;
 let bridgeConnected = false;
 let initialized = false;
+
+let usbAuthorizedCount = 0;
+let usbReady = false;
+let usbLastError = "";
 
 const tabPorts = new Set();
 const popupPorts = new Set();
@@ -48,6 +62,16 @@ function sanitizePort(port) {
   return DEFAULT_PORT;
 }
 
+function sanitizeMode(mode) {
+  return mode === "websocket" ? "websocket" : "webusb";
+}
+
+function sanitizeDeadzone(dz) {
+  const n = Number(dz);
+  if (!Number.isFinite(n)) return DEFAULT_DEADZONE;
+  return Math.round(clamp(n, 0, 0.4) * 100) / 100;
+}
+
 function normalizeAxes(axes) {
   const out = new Array(AXIS_COUNT).fill(0);
   if (Array.isArray(axes)) {
@@ -68,12 +92,62 @@ function normalizeButtons(buttons) {
   return out;
 }
 
+const usbDriver = new WebUSBGipDriver({
+  deadzone: config.deadzone,
+  shareAsGuide: config.shareAsGuide,
+  onState: (state) => {
+    if (config.mode !== "webusb") return;
+    const prevConnected = lastControllerState.connected;
+    const isConnected = Boolean(state && state.connected);
+
+    lastControllerState = {
+      connected: isConnected,
+      device: isConnected && typeof state.device === "string" ? state.device : "",
+      vid: isConnected && typeof state.vid === "string" ? state.vid : "",
+      pid: isConnected && typeof state.pid === "string" ? state.pid : "",
+      axes: isConnected ? normalizeAxes(state.axes) : new Array(AXIS_COUNT).fill(0),
+      buttons: isConnected ? normalizeButtons(state.buttons) : new Array(BUTTON_COUNT).fill(0),
+      ts: isConnected && Number.isFinite(Number(state.ts)) ? Number(state.ts) : Date.now(),
+    };
+
+    if (prevConnected !== isConnected) {
+      updateBadge();
+    }
+    broadcastState();
+  },
+  onStatus: (status) => {
+    usbAuthorizedCount = Number(status.authorizedCount) || 0;
+    usbReady = Boolean(status.ready);
+    usbLastError = typeof status.lastError === "string" ? status.lastError : "";
+    if (config.mode === "webusb") {
+      bridgeConnected = WebUSBGipDriver.isSupported() && (usbReady || usbAuthorizedCount > 0);
+      updateBadge();
+      broadcastState();
+    }
+  },
+});
+
 function buildSnapshot() {
-  const active = Boolean(config.enabled && bridgeConnected && lastControllerState.connected);
+  const usbSupported = WebUSBGipDriver.isSupported();
+  const effectiveBridgeConnected =
+    config.mode === "webusb"
+      ? Boolean(config.enabled && usbSupported && (usbReady || usbAuthorizedCount > 0))
+      : Boolean(config.enabled && bridgeConnected);
+
+  const active = Boolean(config.enabled && lastControllerState.connected && (
+    config.mode === "webusb" ? usbReady : bridgeConnected
+  ));
+
   return {
     t: "state",
     enabled: config.enabled,
-    bridgeConnected,
+    mode: config.mode,
+    deadzone: config.deadzone,
+    shareAsGuide: config.shareAsGuide,
+    usbSupported,
+    usbAuthorizedCount,
+    lastError: config.mode === "webusb" ? usbLastError : "",
+    bridgeConnected: effectiveBridgeConnected,
     port: config.port,
     connected: active,
     device: active ? lastControllerState.device : "",
@@ -107,13 +181,23 @@ function updateBadge() {
   let text = "OFF";
   let color = "#64748b";
 
-  if (config.enabled && bridgeConnected) {
-    if (lastControllerState.connected) {
-      text = "ON";
-      color = "#16a34a";
-    } else {
-      text = "WAIT";
-      color = "#d97706";
+  if (config.enabled) {
+    if (config.mode === "webusb") {
+      if (usbReady && lastControllerState.connected) {
+        text = "ON";
+        color = "#16a34a";
+      } else {
+        text = "WAIT";
+        color = "#d97706";
+      }
+    } else if (bridgeConnected) {
+      if (lastControllerState.connected) {
+        text = "ON";
+        color = "#16a34a";
+      } else {
+        text = "WAIT";
+        color = "#d97706";
+      }
     }
   }
 
@@ -133,7 +217,7 @@ function clearReconnectTimer() {
 
 function scheduleReconnect() {
   clearReconnectTimer();
-  if (!config.enabled) return;
+  if (!config.enabled || config.mode !== "websocket") return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connectWebSocket();
@@ -153,23 +237,31 @@ function disconnectWebSocket() {
   }
   const changed = bridgeConnected || lastControllerState.connected;
   bridgeConnected = false;
-  lastControllerState = createEmptyState();
+  if (config.mode === "websocket") {
+    lastControllerState = createEmptyState();
+  }
   updateBadge();
-  if (changed) {
+  if (changed && config.mode === "websocket") {
     broadcastState();
   }
 }
 
-function sendRumbleToBridge(payload) {
-  if (!config.enabled || !ws || ws.readyState !== WebSocket.OPEN) {
-    return false;
-  }
+async function sendRumbleToActiveTransport(payload) {
+  if (!config.enabled) return false;
   const msg = {
     t: "rumble",
     strong: clamp(payload.strong, 0, 1),
     weak: clamp(payload.weak, 0, 1),
     duration: Math.round(clamp(payload.duration, 0, 10000)),
   };
+
+  if (config.mode === "webusb") {
+    return usbDriver.sendRumble(msg);
+  }
+
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    return false;
+  }
   try {
     ws.send(JSON.stringify(msg));
     return true;
@@ -179,7 +271,7 @@ function sendRumbleToBridge(payload) {
 }
 
 function connectWebSocket() {
-  if (!config.enabled) return;
+  if (!config.enabled || config.mode !== "websocket") return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
@@ -202,14 +294,14 @@ function connectWebSocket() {
   ws = socket;
 
   socket.addEventListener("open", () => {
-    if (socket !== ws) return;
+    if (socket !== ws || config.mode !== "websocket") return;
     bridgeConnected = true;
     updateBadge();
     broadcastState();
   });
 
   socket.addEventListener("message", (event) => {
-    if (socket !== ws) return;
+    if (socket !== ws || config.mode !== "websocket") return;
     if (typeof event.data !== "string") return;
 
     let data;
@@ -243,6 +335,7 @@ function connectWebSocket() {
   socket.addEventListener("close", () => {
     if (socket !== ws) return;
     ws = null;
+    if (config.mode !== "websocket") return;
     bridgeConnected = false;
     lastControllerState = createEmptyState();
     updateBadge();
@@ -260,28 +353,37 @@ function connectWebSocket() {
   });
 }
 
-async function applyConfig(nextConfig) {
-  const nextEnabled = typeof nextConfig.enabled === "boolean" ? nextConfig.enabled : config.enabled;
-  const nextPort = nextConfig.port !== undefined ? sanitizePort(nextConfig.port) : config.port;
-
-  const portChanged = nextPort !== config.port;
-  const enabledChanged = nextEnabled !== config.enabled;
-
-  config.enabled = nextEnabled;
-  config.port = nextPort;
-
-  await chrome.storage.local.set({
-    enabled: config.enabled,
-    port: config.port,
-  });
+async function syncTransport(options = {}) {
+  const { forceRestart = false } = options;
 
   if (!config.enabled) {
     disconnectWebSocket();
+    await usbDriver.stop();
+    lastControllerState = createEmptyState();
+    updateBadge();
     broadcastState();
     return;
   }
 
-  if (portChanged || enabledChanged || !ws || ws.readyState === WebSocket.CLOSED) {
+  usbDriver.updateOptions({
+    deadzone: config.deadzone,
+    shareAsGuide: config.shareAsGuide,
+  });
+
+  if (config.mode === "webusb") {
+    disconnectWebSocket();
+    if (forceRestart) {
+      await usbDriver.stop();
+    }
+    await usbDriver.start();
+    updateBadge();
+    broadcastState();
+    return;
+  }
+
+  await usbDriver.stop();
+  usbLastError = "";
+  if (forceRestart || !ws || ws.readyState === WebSocket.CLOSED) {
     disconnectWebSocket();
     connectWebSocket();
   }
@@ -289,10 +391,49 @@ async function applyConfig(nextConfig) {
   broadcastState();
 }
 
+async function applyConfig(nextConfig) {
+  const nextEnabled =
+    typeof nextConfig.enabled === "boolean" ? nextConfig.enabled : config.enabled;
+  const nextMode =
+    nextConfig.mode !== undefined ? sanitizeMode(nextConfig.mode) : config.mode;
+  const nextPort =
+    nextConfig.port !== undefined ? sanitizePort(nextConfig.port) : config.port;
+  const nextDeadzone =
+    nextConfig.deadzone !== undefined ? sanitizeDeadzone(nextConfig.deadzone) : config.deadzone;
+  const nextShareAsGuide =
+    typeof nextConfig.shareAsGuide === "boolean"
+      ? nextConfig.shareAsGuide
+      : config.shareAsGuide;
+
+  const portChanged = nextPort !== config.port;
+  const modeChanged = nextMode !== config.mode;
+  const enabledChanged = nextEnabled !== config.enabled;
+
+  config.enabled = nextEnabled;
+  config.mode = nextMode;
+  config.port = nextPort;
+  config.deadzone = nextDeadzone;
+  config.shareAsGuide = nextShareAsGuide;
+
+  await chrome.storage.local.set({
+    enabled: config.enabled,
+    mode: config.mode,
+    port: config.port,
+    deadzone: config.deadzone,
+    shareAsGuide: config.shareAsGuide,
+  });
+
+  await syncTransport({ forceRestart: modeChanged || enabledChanged || portChanged });
+}
+
 async function loadConfigAndStart() {
   if (initialized) {
-    if (config.enabled && (!ws || ws.readyState === WebSocket.CLOSED)) {
-      connectWebSocket();
+    if (config.enabled) {
+      if (config.mode === "webusb") {
+        await usbDriver.refresh();
+      } else if (!ws || ws.readyState === WebSocket.CLOSED) {
+        connectWebSocket();
+      }
     }
     return;
   }
@@ -301,19 +442,31 @@ async function loadConfigAndStart() {
   try {
     const stored = await chrome.storage.local.get({
       enabled: true,
+      mode: DEFAULT_MODE,
       port: DEFAULT_PORT,
+      deadzone: DEFAULT_DEADZONE,
+      shareAsGuide: DEFAULT_SHARE_AS_GUIDE,
     });
     config.enabled = Boolean(stored.enabled);
+    config.mode = sanitizeMode(stored.mode);
     config.port = sanitizePort(stored.port);
+    config.deadzone = sanitizeDeadzone(stored.deadzone);
+    config.shareAsGuide = Boolean(stored.shareAsGuide);
   } catch {
     config.enabled = true;
+    config.mode = DEFAULT_MODE;
     config.port = DEFAULT_PORT;
+    config.deadzone = DEFAULT_DEADZONE;
+    config.shareAsGuide = DEFAULT_SHARE_AS_GUIDE;
   }
 
+  usbDriver.updateOptions({
+    deadzone: config.deadzone,
+    shareAsGuide: config.shareAsGuide,
+  });
+
   updateBadge();
-  if (config.enabled) {
-    connectWebSocket();
-  }
+  await syncTransport({ forceRestart: false });
 }
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -326,7 +479,7 @@ chrome.runtime.onConnect.addListener((port) => {
     port.onMessage.addListener((msg) => {
       if (!msg || typeof msg !== "object") return;
       if (msg.t === "rumble") {
-        sendRumbleToBridge(msg);
+        sendRumbleToActiveTransport(msg).catch(() => {});
       } else if (msg.t === "getState") {
         safePost(port, tabPorts, buildSnapshot());
       }
@@ -347,16 +500,24 @@ chrome.runtime.onConnect.addListener((port) => {
     port.onMessage.addListener((msg) => {
       if (!msg || typeof msg !== "object") return;
       if (msg.t === "rumble") {
-        const sent = sendRumbleToBridge(msg);
-        safePost(port, popupPorts, { t: "rumbleResult", ok: sent });
+        sendRumbleToActiveTransport(msg).then((ok) => {
+          safePost(port, popupPorts, { t: "rumbleResult", ok });
+        });
       } else if (msg.t === "setConfig") {
         applyConfig(msg).catch(() => {});
       } else if (msg.t === "getState") {
         safePost(port, popupPorts, buildSnapshot());
       } else if (msg.t === "reconnect") {
         if (config.enabled) {
-          disconnectWebSocket();
-          connectWebSocket();
+          if (config.mode === "webusb") {
+            usbDriver.refresh().then(() => {
+              updateBadge();
+              broadcastState();
+            });
+          } else {
+            disconnectWebSocket();
+            connectWebSocket();
+          }
         }
       }
     });
@@ -367,48 +528,112 @@ chrome.runtime.onConnect.addListener((port) => {
   }
 });
 
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || typeof msg !== "object") return false;
+
+  if (msg.t === "webusbRefresh") {
+    loadConfigAndStart()
+      .then(async () => {
+        if (config.enabled && config.mode === "webusb") {
+          await usbDriver.start();
+        }
+        updateBadge();
+        broadcastState();
+        sendResponse(buildSnapshot());
+      })
+      .catch(() => {
+        sendResponse(buildSnapshot());
+      });
+    return true;
+  }
+
+  if (msg.t === "getStatus") {
+    loadConfigAndStart()
+      .then(() => {
+        sendResponse(buildSnapshot());
+      })
+      .catch(() => {
+        sendResponse(buildSnapshot());
+      });
+    return true;
+  }
+
+  return false;
+});
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
-  let shouldReconnect = false;
+  let shouldRestart = false;
+  let optionsChanged = false;
 
   if (changes.enabled && typeof changes.enabled.newValue === "boolean") {
     if (changes.enabled.newValue !== config.enabled) {
       config.enabled = changes.enabled.newValue;
-      shouldReconnect = true;
+      shouldRestart = true;
+    }
+  }
+  if (changes.mode && changes.mode.newValue !== undefined) {
+    const nextMode = sanitizeMode(changes.mode.newValue);
+    if (nextMode !== config.mode) {
+      config.mode = nextMode;
+      shouldRestart = true;
     }
   }
   if (changes.port && changes.port.newValue !== undefined) {
     const nextPort = sanitizePort(changes.port.newValue);
     if (nextPort !== config.port) {
       config.port = nextPort;
-      shouldReconnect = true;
+      if (config.mode === "websocket") shouldRestart = true;
+    }
+  }
+  if (changes.deadzone && changes.deadzone.newValue !== undefined) {
+    const nextDz = sanitizeDeadzone(changes.deadzone.newValue);
+    if (nextDz !== config.deadzone) {
+      config.deadzone = nextDz;
+      optionsChanged = true;
+    }
+  }
+  if (changes.shareAsGuide && typeof changes.shareAsGuide.newValue === "boolean") {
+    if (changes.shareAsGuide.newValue !== config.shareAsGuide) {
+      config.shareAsGuide = changes.shareAsGuide.newValue;
+      optionsChanged = true;
     }
   }
 
-  if (shouldReconnect) {
-    if (!config.enabled) {
-      disconnectWebSocket();
-      broadcastState();
-    } else {
-      disconnectWebSocket();
-      connectWebSocket();
-      broadcastState();
-    }
+  if (optionsChanged) {
+    usbDriver.updateOptions({
+      deadzone: config.deadzone,
+      shareAsGuide: config.shareAsGuide,
+    });
+  }
+
+  if (shouldRestart) {
+    syncTransport({ forceRestart: true }).catch(() => {});
+  } else if (optionsChanged) {
+    broadcastState();
   }
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get(["enabled", "port"]).then((stored) => {
-    const defaults = {};
-    if (typeof stored.enabled !== "boolean") defaults.enabled = true;
-    if (stored.port === undefined) defaults.port = DEFAULT_PORT;
-    if (Object.keys(defaults).length > 0) {
-      return chrome.storage.local.set(defaults);
-    }
-    return undefined;
-  }).finally(() => {
-    loadConfigAndStart();
-  });
+  chrome.storage.local
+    .get(["enabled", "mode", "port", "deadzone", "shareAsGuide"])
+    .then((stored) => {
+      const defaults = {};
+      if (typeof stored.enabled !== "boolean") defaults.enabled = true;
+      if (stored.mode !== "webusb" && stored.mode !== "websocket") defaults.mode = DEFAULT_MODE;
+      if (stored.port === undefined) defaults.port = DEFAULT_PORT;
+      if (stored.deadzone === undefined) defaults.deadzone = DEFAULT_DEADZONE;
+      if (typeof stored.shareAsGuide !== "boolean") {
+        defaults.shareAsGuide = DEFAULT_SHARE_AS_GUIDE;
+      }
+      if (Object.keys(defaults).length > 0) {
+        return chrome.storage.local.set(defaults);
+      }
+      return undefined;
+    })
+    .finally(() => {
+      loadConfigAndStart();
+    });
 });
 
 chrome.runtime.onStartup.addListener(() => {

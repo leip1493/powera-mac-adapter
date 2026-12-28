@@ -62,6 +62,18 @@ El driver nativo de macOS (`XboxGamepad.dext`) únicamente reconoce los Vendor/P
 
 En macOS, `ReadPipeTO` sobre pipes `Interrupt` devuelve `kIOReturnBadArgument` (`0xe00002c2`) porque los timeouts síncronos solo aplican a pipes `Bulk`. Por ese motivo tanto `tools/usb_probe.c` como `src/powera_bridge.c` utilizan **`ReadPipeAsync`** acompañado de `CFRunLoopRunInMode` para poder cortar limpiamente con `Ctrl+C`, respetar `--duration` y atender desconexiones o comandos de vibración.
 
+### Inicialización directa desde el navegador (WebUSB)
+
+En el modo por defecto sin servidor, `extension/webusb-gip.js` ejecuta la misma secuencia USB directamente desde el Service Worker MV3 usando `navigator.usb`:
+
+1. `device.open()` sobre el dispositivo previamente autorizado.
+2. `device.selectConfiguration(1)` si la configuración activa no es `1`.
+3. `device.claimInterface(0)` para reclamar `Interface #0` (`0xff/0x47/0xd0`).
+4. `device.transferOut` con el paquete GIP Power-On (`05 20 00 01 00`).
+5. Bucle asíncrono `device.transferIn` decodificando `cmd=0x20` (`GIP_CMD_INPUT`) y `cmd=0x07` (`GIP_CMD_VIRTUAL_KEY`), más envío de vibración `cmd=0x09` por `transferOut`.
+
+La autorización inicial (`navigator.usb.requestDevice()`) se realiza una sola vez desde la pestaña dedicada `extension/pair.html` (para evitar que macOS cierre el popup de la extensión al abrir el selector nativo de dispositivos USB). No debe ejecutarse `powera_bridge` al mismo tiempo que el modo WebUSB, ya que ambos reclaman exclusivamente `Interface #0`.
+
 ## 4. Mapa byte a byte del protocolo GIP
 
 ### Paquete de entrada `cmd=0x20` (`GIP_CMD_INPUT`, 36 bytes verificados)
@@ -98,7 +110,7 @@ Por esta razón `powera_bridge` aplica por defecto una **zona muerta suavizada d
 
 En el protocolo GIP estándar, el botón central Xbox/Guide se envía como `GIP_CMD_VIRTUAL_KEY` (`cmd=0x07`, `len >= 5`, estado en `buf[4] & 0x01`). Tanto `usb_probe` como `powera_bridge` decodifican `cmd=0x07`.
 
-En la captura inicial de 20 s no apareció ningún paquete `cmd=0x07`. Si el botón Guide no reporta en alguna situación o juego en la nube, `powera_bridge` ofrece el flag **`--share-as-guide`**, que refleja el botón Share (`buf[18] & 0x01`) también en el índice W3C `16` (`Guide`).
+En la captura inicial de 20 s no apareció ningún paquete `cmd=0x07`. Si el botón Guide no reporta en alguna situación o juego en la nube, `powera_bridge` ofrece el flag **`--share-as-guide`**, que refleja el botón Share (`buf[18] & 0x01`) también en el índice W3C `16` (`Guide`). En modo WebUSB, tanto la **zona muerta** (`0–30%`, `10%` por defecto) como **Share como botón Guide** se ajustan en vivo desde el popup de la extensión.
 
 ### Paquete de vibración (`cmd=0x09`, 13 bytes)
 

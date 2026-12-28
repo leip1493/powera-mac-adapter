@@ -1,6 +1,54 @@
 # powera-mac-adapter
 
-Adaptador en espacio de usuario y herramienta de diagnóstico para controles con cable **PowerA para Xbox Series X|S** en **macOS (Apple Silicon)**. Utiliza únicamente frameworks nativos (`IOKit`, `CoreFoundation`, `CommonCrypto`) y sockets POSIX, **sin dependencias externas**, sin desactivar SIP y sin modificar el firmware del control.
+Adaptador en espacio de usuario y herramienta de diagnóstico para controles con cable **PowerA para Xbox Series X|S** en **macOS (Apple Silicon)**. Funciona directamente en **Microsoft Edge** y **Google Chrome** vía **WebUSB** (sin compilar nada ni levantar un servidor local), e incluye opcionalmente un puente nativo IOKit → WebSocket y una utilidad de diagnóstico en C con cero dependencias externas. Todo opera **sin desactivar SIP** y **sin modificar el firmware del control**.
+
+## Índice
+
+- [Inicio rápido](#inicio-rápido)
+- [Modelo soportado y verificado](#modelo-soportado-y-verificado)
+- [Arquitectura y estructura del repositorio](#arquitectura-y-estructura-del-repositorio)
+- [Modo opcional Bridge WebSocket](#modo-opcional-bridge-websocket)
+- [Diagnóstico USB e informes automáticos](#diagnóstico-usb-e-informes-automáticos)
+- [Alcance y limitaciones actuales](#alcance-y-limitaciones-actuales)
+
+## Inicio rápido
+
+El modo por defecto es **WebUSB directo**: no necesitas Xcode, `make` ni abrir una terminal.
+
+### 1. Conecta el control por USB
+
+Conecta el control PowerA a tu Mac por cable USB.
+
+> Si antes probaste `powera_bridge`, asegúrate de cerrarlo con `Ctrl+C` para liberar la interfaz USB antes de usar WebUSB.
+
+### 2. Carga la extensión en Edge o Chrome
+
+- **Microsoft Edge**: abre `edge://extensions` → activa **Modo de desarrollador** → **Cargar desempaquetada** → selecciona la carpeta `extension/`.
+- **Google Chrome**: abre `chrome://extensions` → activa **Modo de desarrollador** → **Cargar descomprimida** → selecciona la carpeta `extension/`.
+
+### 3. Autoriza el control USB (solo la primera vez)
+
+1. Abre el popup de la extensión **PowerA MacAdapter**.
+2. Confirma que está seleccionado **USB directo (sin server)** y pulsa **Autorizar control USB**.
+3. En la pestaña que se abre (`pair.html`), pulsa **Seleccionar control PowerA por USB** y elige el control en el selector del navegador.
+
+### 4. Verifica `ON` y juega o prueba
+
+La insignia del icono **PowerA MacAdapter** indica el estado actual:
+
+| Insignia | Color | Significado |
+| --- | --- | --- |
+| `ON` | Verde | Control PowerA conectado y activo. |
+| `WAIT` | Ámbar | Extensión activa esperando control (o falta autorizar USB). |
+| `OFF` | Gris | Extensión desactivada o bridge WebSocket desconectado. |
+
+Para probarlo:
+
+- **Probador local incluido**: abre `web/tester.html` en Edge o Chrome (modo **Gamepad API**).
+- **Probador externo**: `https://hardwaretester.com/gamepad`
+- **Xbox Cloud Gaming**: `https://www.xbox.com/play`
+
+> **Uso diario:** una vez autorizado, el control se reconecta automáticamente al desenchufar y volver a enchufar el cable (*hot-plug*). Desde el popup puedes ajustar la **Zona muerta** (`10%` por defecto) y el interruptor **Share como botón Guide**.
 
 ## Modelo soportado y verificado
 
@@ -8,11 +56,18 @@ Adaptador en espacio de usuario y herramienta de diagnóstico para controles con
 | --- | --- | --- | --- | --- | --- |
 | PowerA Enhanced Wired Controller (Xbox Series X\|S) | `Xbox Series X EnWired Controller Blue inline` | `BDA` | `0x20d6` / `0x200a` | Xbox GIP (`0xff/0x47/0xd0`) | Verificado (250 Hz, 18 botones, analógicos, Share, vibración) |
 
-Consulta la ficha técnica completa (descriptores USB, inicialización IOKit, mapa byte a byte GIP, deriva en reposo y contrato WebSocket) en [docs/powera-20d6-200a.md](docs/powera-20d6-200a.md).
+Consulta la ficha técnica completa (descriptores USB, inicialización IOKit/WebUSB, mapa byte a byte GIP, deriva en reposo y contrato WebSocket) en [docs/powera-20d6-200a.md](docs/powera-20d6-200a.md).
 
 ## Arquitectura y estructura del repositorio
 
 ```text
+Modo por defecto (WebUSB directo, sin servidor):
+Control PowerA USB (0x20d6:0x200a)
+  -> WebUSB (extension/webusb-gip.js) en Service Worker
+  -> Relay (ISOLATED) -> Inyector (MAIN)
+  -> navigator.getGamepads() (W3C Standard Gamepad API + dual-rumble)
+
+Modo opcional / fallback (Bridge WebSocket):
 Control PowerA USB (0x20d6:0x200a)
   -> IOKit / GIP (build/powera_bridge)
   -> WebSocket local ws://127.0.0.1:19876 (RFC 6455)
@@ -22,18 +77,27 @@ Control PowerA USB (0x20d6:0x200a)
 
 | Ruta | Descripción |
 | --- | --- |
+| `extension/webusb-gip.js` | Driver WebUSB GIP ejecutado en el Service Worker (lectura `0x20`/`0x07`, deadzone, inversión Y, vibración `cmd=0x09` y *hot-plug*). |
+| `extension/pair.{html,js}` | Pestaña dedicada para autorizar el control con `navigator.usb.requestDevice()` (y olvidar dispositivos autorizados). |
+| `extension/background.js` | Service Worker MV3 que gestiona el modo activo (`webusb` por defecto o `websocket`), persistencia y estado de la insignia. |
+| `extension/content-relay.js` | Script de contenido (`ISOLATED`) que reenvía estados y comandos de vibración entre el Service Worker y la página. |
+| `extension/content-inject.js` | Script de contenido (`MAIN`) que envuelve `navigator.getGamepads()` exponiendo un `Xbox Wireless Controller` estándar W3C. |
+| `extension/popup.{html,css,js}` | Interfaz del popup (selector de modo, monitor en vivo, zona muerta, Share→Guide y prueba de vibración). |
 | `src/powera_bridge.c` | Puente nativo USB (IOKit GIP) → WebSocket con reconexión *hot-plug*, zona muerta suavizada, inversión de eje Y y vibración (`cmd=0x09`). |
 | `src/ws_server.{h,c}` | Servidor WebSocket RFC 6455 ligero sobre `127.0.0.1` (hasta 8 clientes simultáneos). |
 | `tools/usb_probe.c` | Utilidad de diagnóstico USB (`--list` y `--monitor`) para inspeccionar descriptores, inicializar GIP y capturar paquetes. |
 | `tools/gip_report.{h,c}` | Decodificador GIP (`0x20` Input / `0x07` Guide), deduplicación ignorando `buf[2]` y generador de informes Markdown. |
-| `extension/` | Extensión Manifest V3 para Microsoft Edge y Google Chrome (inyecta `Xbox Wireless Controller` estándar en `navigator.getGamepads()`). |
 | `web/tester.html` | Probador visual autocontenido con modos **Gamepad API** y **WebSocket directo**, canvas de sticks, barras LT/RT, tasa en Hz y prueba de vibración. |
 | `docs/powera-20d6-200a.md` | Ficha técnica y especificación detallada del modelo verificado `0x20d6:0x200a`. |
+
+## Modo opcional Bridge WebSocket
+
+Usa este modo únicamente si prefieres leer el dispositivo USB desde macOS con IOKit o si el navegador restringe el acceso WebUSB.
 
 ### Requisitos y compilación
 
 - macOS con Xcode Command Line Tools (`clang` y SDK de macOS).
-- Sin Homebrew, `libusb` ni paquetes externos.
+- Sin Homebrew, `libusb` ni paquetes externos (usa solo `IOKit`, `CoreFoundation`, `CommonCrypto` y sockets POSIX).
 
 ```bash
 make
@@ -48,17 +112,18 @@ make powera_bridge  # Solo build/powera_bridge
 make clean          # Elimina build/
 ```
 
-## Uso diario: Adaptador Web (Microsoft Edge / Chrome)
+### Ejecutar el puente local
 
-### 1. Arrancar el puente local en primer plano
-
-Desde la raíz del repositorio, ejecuta `powera_bridge` en una terminal visible:
+1. Abre el popup de **PowerA MacAdapter** y cambia el selector de modo a **Bridge WebSocket**.
+2. Ejecuta el puente en primer plano desde una terminal:
 
 ```bash
 ./build/powera_bridge --share-as-guide --verbose
 ```
 
 Pulsa `Ctrl+C` en esa terminal para detenerlo limpiamente (envía vibración `0` y libera la interfaz USB).
+
+Para validarlo sin la extensión, puedes abrir `web/tester.html` en modo **WebSocket directo**.
 
 Opciones de `build/powera_bridge`:
 
@@ -74,30 +139,9 @@ Opciones de `build/powera_bridge`:
 | `--verbose` | Muestra logs de conexiones WebSocket, vibración y cambios de estado. |
 | `-h`, `--help` | Muestra la ayuda CLI. |
 
-### 2. Cargar la extensión desempaquetada en Edge o Chrome
+## Diagnóstico USB e informes automáticos
 
-- **Microsoft Edge**: abre `edge://extensions` → activa **Modo de desarrollador** → **Cargar desempaquetada** → selecciona la carpeta `extension/`.
-- **Google Chrome**: abre `chrome://extensions` → activa **Modo de desarrollador** → **Cargar descomprimida** → selecciona la carpeta `extension/`.
-
-La insignia del icono **PowerA MacAdapter** muestra el estado:
-
-| Insignia | Color | Significado |
-| --- | --- | --- |
-| `ON` | Verde | Bridge local y control PowerA conectados y activos. |
-| `WAIT` | Ámbar | Bridge local conectado, esperando conexión del control. |
-| `OFF` | Gris | Bridge desconectado o extensión desactivada desde el popup. |
-
-Desde el popup puedes activar/desactivar la inyección, editar el puerto WebSocket (por defecto `19876`), ver botones/gatillos/sticks en vivo y probar la vibración.
-
-### 3. Probar el control
-
-- **Probador local incluido**: abre `web/tester.html` en Edge o Chrome (alterna entre modo **Gamepad API** para validar la extensión y **WebSocket directo** para probar `powera_bridge`).
-- **Probador externo**: `https://hardwaretester.com/gamepad`
-- **Xbox Cloud Gaming**: `https://www.xbox.com/play` (con el puente activo y la extensión en `ON`).
-
-## Diagnóstico USB (`usb_probe`) e informes automáticos
-
-La herramienta `tools/usb_probe.c` permite inspeccionar descriptores USB, abrir la interfaz GIP (`0xff/0x47/0xd0`), enviar el paquete de encendido y registrar paquetes en vivo.
+La herramienta `tools/usb_probe.c` permite inspeccionar descriptores USB, abrir la interfaz GIP (`0xff/0x47/0xd0`), enviar el paquete de encendido y registrar paquetes en vivo. Requiere haber compilado con `make` (o `make usb_probe`).
 
 ### Listar dispositivos USB y descriptores
 
@@ -138,7 +182,7 @@ Si no se pasan `--vid` ni `--pid`, se busca automáticamente un dispositivo cuyo
 ## Alcance y limitaciones actuales
 
 - **Cubierto hoy:**
-  - Uso completo en navegadores basados en Chromium (**Microsoft Edge** y **Google Chrome**): 2 sticks analógicos con *deadzone* suavizada, gatillos analógicos `LT`/`RT`, 18 botones W3C (incluido `Share`), tasa de muestreo de 250 Hz y vibración `dual-rumble`.
+  - Uso completo en navegadores basados en Chromium (**Microsoft Edge** y **Google Chrome**) vía **WebUSB directo** (sin servidor) y fallback **Bridge WebSocket**: 2 sticks analógicos con *deadzone* suavizada, gatillos analógicos `LT`/`RT`, 18 botones W3C (incluido `Share`), tasa de muestreo de 250 Hz y vibración `dual-rumble`.
   - Funciona sin desactivar **SIP**, sin cuenta Apple Developer y sin tocar el firmware del control.
 - **No cubierto todavía:**
   - **Gamepad virtual a nivel de sistema** para apps nativas (Steam, App Store, Apple Arcade, Safari sin extensión), ya que macOS exige *entitlements* restringidos de Apple (`DriverKit` / `IOHIDUserDevice`) o desactivar SIP en modo desarrollo local.
